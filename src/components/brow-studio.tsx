@@ -53,8 +53,9 @@ const statusCopy = {
 };
 const previewCopy = {
   waiting: "Preview paused",
+  preparing: "Preparing live preview…",
+  unavailable: "Preview unavailable · restart with python run.py",
   obstructed: "Preview paused · brows obscured",
-  unchanged: "Virtual preview · no trim detected",
   changed: "Virtual preview · estimate",
 };
 

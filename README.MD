@@ -18,9 +18,9 @@ The launcher source is committed as `scripts/run_latest.py`. On a fresh clone, o
 cp scripts/run_latest.py run.py
 ```
 
-`run.py` is deliberately ignored by Git so even checking out an older branch will leave the command available. It requires Python 3.8+, Node.js 22.20+ and npm 10+. On systems without a `python` command, use `python3 run.py`. Temporary caches may be removed by the operating system; the next launch rebuilds them.
+`run.py` is deliberately ignored by Git so even checking out an older branch will leave the command available. It requires Python 3.10+ (3.12 recommended), Node.js 22.20+ and npm 10+. The first run also prepares a local Python environment when needed and downloads the pinned 197 MB repair model; later runs reuse it. Both the app and local repair service stop with Ctrl+C. On systems without a `python` command, use `python3 run.py`. Temporary caches may be removed by the operating system; the next launch rebuilds them.
 
-To work on the current branch instead:
+For UI development on the current branch instead (the red guides work without the repair process; the finished preview requires the local service):
 
 Use Node.js 22.20+ (Node 24 recommended) and npm 10+.
 
@@ -38,11 +38,11 @@ The install step copies the vendored Wasm runtime, builds the classic vision wor
 1. Enable the camera in soft, even light and face it directly with a relaxed expression.
 2. Explicitly select Straight (recommended) or Soft Arch. No outline appears before selection; click the selected style again to clear it.
 3. Check the thin red, unfilled outline. Everything inside it is protected. Calibrate each brow’s position, length, thickness, angle and arch in Settings. Changes are deliberately bounded.
-4. Choose **Finished look** for an automatic, filter-style full-face virtual trim with the red outlines visible. **Show comparison** opens the slider; **View proposed result** opens that comparison directly. No manual marks are needed. Switch styles while comparing. The label identifies this as an estimate; **no trim detected** means no visible safe change was found. Check every hair yourself before actual grooming.
+4. Choose **Finished look** for an automatic, filter-style full-face virtual trim with the red outlines visible. **Show comparison** opens the slider; **View proposed result** opens that comparison directly. No manual marks are needed. Switch styles while comparing. The label identifies this as an estimate; the camera continues moving while the local repair prepares. Check every hair yourself before actual grooming.
 5. Drag the divider with a mouse or finger. Arrow keys move the focused divider; Home and End move it to the limits. Both sides use exactly the same captured camera frame. Optional extra touch-ups live in Settings: mark an area, inspect it, then choose **I checked these — apply**. Unverified marks add no extra changes.
 6. Stop the camera when finished. Switching tabs, backgrounding the browser or leaving the page also releases all camera tracks and terminates the worker. Return and enable the camera again to resume.
 
-Automatic edits stay outside the protected outline and inside the observed eyebrow region. Extra reviewed marks clear on tracking interruption, poor light, unsuitable head angle, stopping the camera, changing style or editing calibration. If the obstruction check detects a dark object beneath the brow, the preview pauses and asks you to clear glasses or hair; it does not attempt to erase the obstruction. No camera image, face landmarks or calibration are persisted or uploaded.
+Automatic edits stay outside the protected outline and inside the brow repair region. Extra reviewed marks clear on tracking interruption, poor light, unsuitable head angle, stopping the camera, changing style or editing calibration. If the obstruction check detects a dark object beneath the brow, the preview pauses and asks you to clear glasses or hair. Cropped brow frames are processed in memory by a private loopback-only Python service on this computer. They are never written to disk or sent to an external service. Face landmarks and calibration stay in the browser.
 
 ## Verification
 
@@ -64,7 +64,7 @@ The real-face integration test is opt-in to avoid committing personal face data.
 BROW_TEST_FACE=/absolute/path/to/portrait.jpg npm run test:e2e
 ```
 
-That test uses the portrait only in an animated temporary test `MediaStream`, runs the actual landmark model and checks automatic pixel changes without marks, eyebrow-only edit boundaries, protected-area rejection, optional manual approval and lighting-loss recovery. Set `BROW_TEST_OBSTRUCTION=/absolute/path/to/obscured-brows.png` to also run the obstruction integration check. Set `BROW_TEST_PREVIEW=/absolute/path/to/camera-frame.png` for an additional automatic Soft Arch preview check that preserves both protected brows and the eye areas, without the portrait-specific manual touch-up coordinates. These test fixtures are not part of the application. Unit tests cover geometry, brow movement independent of the eyes, polygon collision and border inclusion, mirrored/cropped coordinate transforms, smoothing, automatic and verified edit boundaries, sloped-edge blending, local skin shading, obstruction pauses, fingertip proximity and assisted-tip confidence/loss.
+That test uses the portrait only in an animated temporary test `MediaStream`, runs the actual landmark model and checks automatic pixel changes without marks, eyebrow-only edit boundaries, protected-area rejection, optional manual approval and lighting-loss recovery. Set `BROW_TEST_OBSTRUCTION=/absolute/path/to/obscured-brows.png` to also run the obstruction integration check. Set `BROW_TEST_PREVIEW=/absolute/path/to/camera-frame.png` for an additional automatic Soft Arch preview check that preserves both protected brows and the eye areas, without the portrait-specific manual touch-up coordinates. These test fixtures are not part of the application. Unit tests cover geometry, brow movement independent of the eyes, polygon collision and border inclusion, mirrored/cropped coordinate transforms, smoothing, automatic and verified edit boundaries, live skin-patch motion, protected-eye boundaries, local-service privacy, obstruction pauses, fingertip proximity and assisted-tip confidence/loss.
 
 ## Architecture
 
@@ -76,7 +76,9 @@ That test uses the portrait only in an animated temporary test `MediaStream`, ru
 | `src/lib/vision.worker.ts`       | One face model in a classic worker; lazily initialized optional hand model; only one frame in flight                           |
 | `src/lib/geometry.ts`            | MediaPipe topology indices, face-relative shape construction, calibration, collision, stabilization and coordinate transforms  |
 | `src/lib/brow-profiles.ts`       | Full contours traced from the two personal references, stored as proportions of the tracked eyebrow frame                      |
-| `src/lib/render.ts`              | Thin red strokes, automatic eyebrow-only texture blending, obstruction checks and optional reviewed touch-ups                  |
+| `src/lib/render.ts`              | Thin red strokes, obstruction checks and optional reviewed touch-ups                                                        |
+| `src/lib/live-preview.ts`        | Serialized background repairs and continuous face-aligned skin compositing outside protected brows and eyes                  |
+| `scripts/preview_server.py`      | Private loopback-only LaMa inference, in-memory image handling and verified model download                                      |
 | `src/lib/tip-tracker.ts`         | User-seeded normalized template correlation with contrast, ambiguity and timeout rejection                                     |
 | `scripts/prepare-assets.mjs`     | Local worker build, runtime copying and model integrity checks                                                                 |
 | `public/sw.js`                   | Same-origin app-shell and asset caching for installed/offline use                                                              |
@@ -85,7 +87,12 @@ Both personal contours are traced from the supplied photographs, including their
 
 One invisible, inline-playing video is the source. Each submitted camera frame is retained until its tracking result returns. While tracking is reliable, both display canvases and their guides use that matched frame, so an older outline is never placed over a newer camera image. This adds the model's processing delay to the whole mirror rather than allowing the guide to trail behind the face. Smoothing follows whole-face translation, scale and roll immediately and filters residual landmark noise. Both display canvases use identical mirror and cover transforms. The original shows the outline; Finished look also draws it on the full-face proposed result. Pointer positions invert that same transform before calibration/review interactions. The clipping wrapper stays in display coordinates so mirroring cannot reverse the comparison divider.
 
-While comparison is open, the renderer finds dark pixels inside a landmark-derived natural brow region and outside both target outlines. The region includes a margin around the brow landmarks so trimming does not stop partway through the lower hairs. Skin samples come from small nearby patches on the same side of each brow. Their colors are smoothed along the brow and their shading is continued into the removed hair. The blend fades at both the protected outline and the local natural-brow boundary, including sloped edges, to reduce bright bands and cutout seams. Scanline spans skip protected interiors before doing distance checks near the outlines. The preview is computed only while visible, with no extra camera stream or model. Optional verified touch-ups use a small reviewed disc in the eyebrow envelope. There is no face-wide smoothing, synthetic eyebrow fill, shape painting or beauty filter. Preview pixels inside either outline remain identical to the source; the guide itself is a separate stroke on the original view.
+The finished preview stays live. A single cropped brow frame is repaired by the local LaMa model in the background, removing the natural brow internally to reconstruct continuous skin rather than a narrow copied strip. Every display frame uses the current camera image and current protected brow interiors. The repaired skin is mapped from the captured brow coordinates to the current tracked brows, then composited only outside both red outlines and outside protected eye areas. Updates are serialized, not queued; style/calibration changes, tracking loss, camera stop and obstructions discard pending or old results. Large pose/scale changes and stale repairs pause the effect while the camera continues moving. The first result briefly says **Preparing live preview…**. If the local service is missing, the app says to restart with `python run.py` instead of silently using the old strip effect.
+
+Repair speed depends on the computer. The local test machine refreshes a small repair in roughly half a second; the face, guides and repaired-area placement continue updating between repairs. This is a generated estimate and can still leave artifacts. It does not add missing hairs or alter the original pixels inside the protected outlines. Optional reviewed touch-ups still apply after the repair. Camera stop/backgrounding cancels browser requests, releases camera tracks and clears repaired patches; the launcher owns and closes the Python process when it exits.
+
+The backend route only forwards same-origin requests on loopback hosts to the launcher-configured loopback service. Requests are size-limited, authenticated between the two local processes, processed one at a time, and returned with `Cache-Control: no-store`. The model download is verified against its pinned SHA-256. Public/remote deployments keep the face guide but do not forward camera frames for this local-only finished preview. Running `npm run start` alone does not start the Python repair service.
+
 
 ## Experimental proximity warnings
 
@@ -101,7 +108,7 @@ npm run check
 npm run start -- --hostname 0.0.0.0
 ```
 
-Deploy to a Node-compatible Next.js host (for example Vercel) with `npm ci` as the install command and `npm run build` as the build command. Keep `public/vision`, generated `public/vision/wasm`, the worker and icons in the deployment. No environment variables, API keys, database or account are required. Serve over HTTPS. Do not add a restrictive cross-origin isolation policy without testing the Wasm runtime. The application sets camera-only permission policy, content type protection and same-origin referrers.
+Deploy to a Node-compatible Next.js host (for example Vercel) with `npm ci` as the install command and `npm run build` as the build command. Keep `public/vision`, generated `public/vision/wasm`, the worker and icons in the deployment. No API keys, database or account are required. The local launcher configures its private repair-service environment automatically; a public deployment does not enable local neural repair. Serve over HTTPS. Do not add a restrictive cross-origin isolation policy without testing the Wasm runtime. The application sets camera-only permission policy, content type protection and same-origin referrers.
 
 For physical mobile development, use a trusted HTTPS development certificate or an HTTPS preview deployment. Plain `http://192.168…` is not a secure context and will not provide camera access. Desktop localhost is allowed by browsers.
 
@@ -115,7 +122,7 @@ Desktop, iPhone-sized and iPad-sized browser automation do not replace physical 
 
 ## Known limitations
 
-- The preview is a restrained local texture approximation, not generative inpainting or a guaranteed photorealistic prediction. Dense hair, uneven light and reflective skin can leave visible artifacts. It does not add hairs or aggressively reshape a brow.
+- The preview uses local generative inpainting for the surrounding skin, with the current brow interiors preserved. It is not a guaranteed prediction of actual grooming. Dense hair, uneven light, model refresh delay and reflective skin can leave visible artifacts. It does not add missing hairs.
 - Face landmarks locate a brow region; they do not segment individual hairs. The automatic preview is a virtual estimate, not permission to remove hair. Every physical grooming decision requires the user’s own visual verification. Two-dimensional guides cannot establish safe physical tool depth.
 - Fast head motion, hand occlusion, extreme pose, multiple faces, backlighting or camera autofocus can reduce accuracy. Guides/edits pause when reliability gates fail. Global light estimation cannot identify every difficult lighting condition.
 - Assisted tip tracking can lose thin or reflective tweezers, follow the wrong detail or fail abruptly. No dedicated tweezer detector or reliable depth estimation is included.

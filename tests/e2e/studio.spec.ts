@@ -8,6 +8,7 @@ import {
   isProtected,
 } from "../../src/lib/geometry";
 import { defaultCalibration, type Point } from "../../src/lib/types";
+import { previewPolygon } from "../../src/lib/live-preview";
 
 async function streamFixture(page: Page, face?: string) {
   await page.addInitScript(
@@ -20,6 +21,7 @@ async function streamFixture(page: Page, face?: string) {
         fixtureStray: Point | null;
         fixtureHandReady: boolean;
         fixtureWorkerCount: number;
+        fixtureShift: number;
       };
       state.fixtureTracks = [];
       state.fixtureWorkerErrors = [];
@@ -27,6 +29,7 @@ async function streamFixture(page: Page, face?: string) {
       state.fixtureStray = null;
       state.fixtureHandReady = false;
       state.fixtureWorkerCount = 0;
+      state.fixtureShift = 0;
       const NativeWorker = window.Worker;
       window.Worker = class extends NativeWorker {
         constructor(url: string | URL, options?: WorkerOptions) {
@@ -65,7 +68,7 @@ async function streamFixture(page: Page, face?: string) {
               );
               ctx.drawImage(
                 image,
-                (canvas.width - image.width * scale) / 2,
+                (canvas.width - image.width * scale) / 2 + state.fixtureShift,
                 (canvas.height - image.height * scale) / 2,
                 image.width * scale,
                 image.height * scale,
@@ -356,7 +359,7 @@ test("automatically trims an additional camera frame while preserving both prote
   expect(result.changes.length).toBeGreaterThan(20);
   for (const point of result.changes) {
     expect(isProtected(point, brows)).toBe(false);
-    expect(brows.some(brow => polygonDistance(point, brow.sourcePolygon) < 2)).toBe(true);
+    expect(brows.some(brow => polygonDistance(point, previewPolygon(brow)) < 2)).toBe(true);
     expect(eyes.some(eye => point.x >= eye.left && point.x <= eye.right && point.y >= eye.top && point.y <= eye.bottom)).toBe(false);
   }
   await page.screenshot({ path: `/tmp/brow-studio-camera-regression-${test.info().project.name}.png`, fullPage: true });
@@ -477,7 +480,7 @@ test("automatically previews real eyebrow pixels, protects the outline, supports
   expect(changes.length).toBeGreaterThan(20);
   for (const point of changes) {
     expect(
-      brows.some((brow) => polygonDistance(point, brow.sourcePolygon) < 2),
+      brows.some((brow) => polygonDistance(point, previewPolygon(brow)) < 2),
     ).toBe(true);
     expect(isProtected(point, brows)).toBe(false);
   }
@@ -636,4 +639,76 @@ test("can restart the actual camera tracker offline after loading local vision a
   );
   await page.getByRole("button", { name: "Stop camera" }).click();
   await context.setOffline(false);
+});
+
+test("keeps the camera and proposed view moving while a repair is pending, with only one request in flight", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for the live pending-repair check.");
+  const data = await readFile(process.env.BROW_TEST_FACE!);
+  await streamFixture(page, "data:image/jpeg;base64," + data.toString("base64"));
+  let requests = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/live-preview", async route => {
+    requests++;
+    await gate;
+    try { await route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"test unavailable"}' }); } catch { /* Camera stop aborts the request. */ }
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Soft Arch/ }).click();
+  await page.getByRole("button", { name: "View proposed result" }).click();
+  await expect(page.getByText("Preparing live preview…", { exact: true })).toBeVisible();
+  const pixels = () => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement) =>
+    Array.from(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data).join(","));
+  const first = await pixels();
+  await expect.poll(pixels).not.toBe(first);
+  const second = await pixels();
+  await expect.poll(pixels).not.toBe(second);
+  expect(requests).toBe(1);
+  await page.getByRole("button", { name: "Stop camera" }).click();
+  release!();
+  await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
+});
+
+test("moves the repaired brow with the face between model updates and discards it on style change", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for live repair motion verification.");
+  await streamFixture(page, "data:image/jpeg;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: "View proposed result" }).click();
+  await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/live-preview", async route => {
+    await gate;
+    try { await route.fulfill({ status: 503, body: "unavailable" }); } catch { /* Aborted by style change/stop. */ }
+  });
+  const editedCenter = () => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement) => {
+    const raw = document.createElement("canvas"); raw.width = canvas.width; raw.height = canvas.height;
+    const ctx = raw.getContext("2d")!;
+    ctx.drawImage(document.querySelector<HTMLVideoElement>(".camera-source")!, 0, 0, raw.width, raw.height);
+    const before = ctx.getImageData(0, 0, raw.width, raw.height).data;
+    const after = canvas.getContext("2d")!.getImageData(0, 0, raw.width, raw.height).data;
+    let sum = 0, count = 0;
+    for (let y = 100; y < raw.height; y++)
+      for (let x = 0; x < raw.width; x++) {
+        const at = (y * raw.width + x) * 4;
+        if (Math.abs(before[at] - after[at]) > 10) { sum += x; count++; }
+      }
+    return { x: sum / count, count };
+  });
+  const before = await editedCenter();
+  expect(before.count).toBeGreaterThan(20);
+  const originalX = await page.evaluate(() => (window as unknown as { fixtureFace: Point[] }).fixtureFace[33].x);
+  await page.evaluate(() => { (window as unknown as { fixtureShift: number }).fixtureShift = 18; });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { fixtureFace: Point[] }).fixtureFace[33].x)).toBeGreaterThan(originalX + 0.015);
+  await expect.poll(async () => (await editedCenter()).x).toBeGreaterThan(before.x + 8);
+  await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Soft Arch/ }).click();
+  await expect(page.getByText("Preparing live preview…", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).click();
+  release!();
 });

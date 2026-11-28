@@ -26,6 +26,7 @@ export type Brow = {
   side: BrowSide;
   polygon: Point[];
   sourcePolygon: Point[];
+  eyePolygon?: Point[];
   origin: Point;
   axis: Point;
   normal: Point;

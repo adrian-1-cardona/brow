@@ -9,7 +9,6 @@ import {
   toBrowLocal,
 } from "@/lib/geometry";
 import {
-  applyStylePreview,
   applyVerifiedPatches,
   drawPatchMarkers,
   handNearBrows,
@@ -17,6 +16,7 @@ import {
   outline,
 } from "@/lib/render";
 import { TipTracker } from "@/lib/tip-tracker";
+import { LiveStylePreview, type PreviewStatus } from "@/lib/live-preview";
 import {
   type Brow,
   type BrowStyle,
@@ -52,9 +52,7 @@ export function useBrowCamera(options: CameraOptions) {
   const [status, setStatus] = useState<CameraStatus>("off");
   const [error, setError] = useState("");
   const [warning, setWarning] = useState(false);
-  const [previewStatus, setPreviewStatus] = useState<
-    "waiting" | "changed" | "unchanged" | "obstructed"
-  >("waiting");
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>("waiting");
   const [handStatus, setHandStatus] = useState("Off");
   const [tipStatus, setTipStatus] = useState(
     "Unavailable · mark the tip to try",
@@ -107,7 +105,9 @@ export function useBrowCamera(options: CameraOptions) {
       raf = 0;
     let cancelled = false,
       initTimeout: ReturnType<typeof setTimeout> | undefined;
+    const livePreview = new LiveStylePreview();
     const cleanup = () => {
+      livePreview.reset();
       cancelled = true;
       clearTimeout(initTimeout);
       cancelAnimationFrame(raf);
@@ -341,14 +341,16 @@ export function useBrowCamera(options: CameraOptions) {
         originalCtx.drawImage(frame, 0, 0);
         proposedCtx.drawImage(frame, 0, 0);
         let changed = 0;
-        let obstructed = false;
+        let livePreviewStatus: PreviewStatus = "waiting";
         if (safe && settings.preview && brows.length === 2) {
           const image = context.getImageData(0, 0, frame.width, frame.height);
-          ({ changed, obstructed } = applyStylePreview(image, brows));
-          if (!obstructed && settings.patches.some((p) => p.verified))
+          const preview = livePreview.render(image, brows, now, JSON.stringify([settings.style, settings.calibration]));
+          changed = preview.changed;
+          livePreviewStatus = preview.status;
+          if (preview.status === "changed" && settings.patches.some((p) => p.verified))
             changed += applyVerifiedPatches(image, brows, settings.patches);
           proposedCtx.putImageData(image, 0, 0);
-        }
+        } else livePreview.reset();
         outline(originalCtx, brows, Math.max(1.25, frame.width / 720));
         if (settings.previewOutline)
           outline(proposedCtx, brows, Math.max(1.25, frame.width / 720));
@@ -382,11 +384,7 @@ export function useBrowCamera(options: CameraOptions) {
           setPreviewStatus(
             !safe || brows.length !== 2
               ? "waiting"
-              : obstructed
-                ? "obstructed"
-                : changed > 0
-                  ? "changed"
-                  : "unchanged",
+              : changed > 0 ? "changed" : livePreviewStatus,
           );
           setWarning(Boolean(near));
           setStatus(

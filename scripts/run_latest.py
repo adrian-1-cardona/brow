@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import secrets
 import socket
 import subprocess
 import sys
@@ -17,6 +18,21 @@ import urllib.error
 import urllib.request
 import webbrowser
 import zipfile
+
+
+def preview_python(cache):
+    """Reuse installed ML libraries, or isolate them from the user's Python."""
+    check = "import torch, numpy, PIL; assert tuple(map(int, torch.__version__.split('+')[0].split('.')[:2])) >= (2, 6)"
+    if subprocess.run([sys.executable, "-c", check], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return sys.executable
+    runtime = cache / "preview-python"
+    python = runtime / "bin/python"
+    if not python.exists():
+        print("Setting up local live-preview processing (once)…", flush=True)
+        subprocess.run([sys.executable, "-m", "venv", str(runtime)], check=True)
+    if subprocess.run([str(python), "-c", check], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        subprocess.run([str(python), "-m", "pip", "install", "torch==2.6.0", "numpy==1.26.4", "Pillow==11.1.0"], check=True)
+    return str(python)
 
 
 def run(args, cwd, capture=False):
@@ -100,14 +116,44 @@ def stop_server(process):
         process.wait()
 
 
-def serve(source, commit, port, open_browser):
+def serve(source, commit, port, open_browser, cache=None):
+    cache = Path(cache) if cache is not None else source.parent
     port = free_port(port)
     url = "http://127.0.0.1:{}/?version={}".format(port, commit)
-    process = subprocess.Popen(
-        ["npm", "run", "start", "--", "--hostname", "127.0.0.1", "--port", str(port)],
-        cwd=source, start_new_session=os.name == "posix",
-    )
+    environment = os.environ.copy()
+    repair = None
+    process = None
     try:
+        if (source / "scripts/preview_server.py").is_file():
+            python = preview_python(cache)
+            repair_port = free_port(8750)
+            environment["BROW_PREVIEW_TOKEN"] = secrets.token_urlsafe(32)
+            environment["BROW_PREVIEW_URL"] = "http://127.0.0.1:{}".format(repair_port)
+            repair = subprocess.Popen(
+                [python, str(source / "scripts/preview_server.py"), "--port", str(repair_port),
+                 "--model", str(cache / "live-preview-model/big-lama.pt")],
+                env=environment, start_new_session=os.name == "posix",
+            )
+            print("Starting the local live-preview model. Camera images stay on this computer.", flush=True)
+            deadline = time.monotonic() + 300
+            while True:
+                if repair.poll() is not None:
+                    raise RuntimeError("Local preview processing could not start. See the message above.")
+                try:
+                    health = urllib.request.Request(environment["BROW_PREVIEW_URL"] + "/health", headers={
+                        "Authorization": "Bearer " + environment["BROW_PREVIEW_TOKEN"]})
+                    with urllib.request.urlopen(health, timeout=1) as response:
+                        if response.status == 200:
+                            break
+                except (urllib.error.URLError, OSError):
+                    pass
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Local preview processing took too long to start.")
+                time.sleep(0.2)
+        process = subprocess.Popen(
+            ["npm", "run", "start", "--", "--hostname", "127.0.0.1", "--port", str(port)],
+            cwd=source, env=environment, start_new_session=os.name == "posix",
+        )
         deadline = time.monotonic() + 60
         while True:
             if process.poll() is not None:
@@ -132,10 +178,15 @@ def serve(source, commit, port, open_browser):
         if process.returncode:
             raise RuntimeError("The preview server stopped unexpectedly.")
     finally:
-        stop_server(process)
+        if process:
+            stop_server(process)
+        if repair:
+            stop_server(repair)
 
 
 def main():
+    if sys.version_info < (3, 10):
+        raise RuntimeError("The live preview needs Python 3.10 or newer (3.12 recommended).")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-browser", action="store_true", help="Print the preview URL without opening a browser")
     parser.add_argument("--port", type=int, default=3000, help="Preferred local port (default: 3000)")
@@ -167,7 +218,7 @@ def main():
         print("Latest main: {} — {}".format(commit[:12], title), flush=True)
         source = snapshot(root, commit, cache)
         prepare(source, commit, node_version)
-        serve(source, commit, args.port, not args.no_browser)
+        serve(source, commit, args.port, not args.no_browser, cache=cache)
 
 
 if __name__ == "__main__":

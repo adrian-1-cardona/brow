@@ -86,7 +86,7 @@ function makeBrow(
     y: landmarks[i].y * height,
   });
   if (
-    [...indices.upper, ...indices.lower].some(
+    [...indices.upper, ...indices.lower, ...EYE_INDICES[side]].some(
       (i) =>
         !landmarks[i] ||
         !Number.isFinite(landmarks[i].x) ||
@@ -143,6 +143,16 @@ function makeBrow(
     normal,
     length,
     polygon: [],
+    eyePolygon: (() => {
+      const [a, b] = EYE_INDICES[side].map(pixel);
+      const radius = distance(a, b) * 0.30;
+      return [
+        { x: a.x + observedNormal.x * radius, y: a.y + observedNormal.y * radius },
+        { x: b.x + observedNormal.x * radius, y: b.y + observedNormal.y * radius },
+        { x: b.x - observedNormal.x * radius, y: b.y - observedNormal.y * radius },
+        { x: a.x - observedNormal.x * radius, y: a.y - observedNormal.y * radius },
+      ];
+    })(),
     sourcePolygon: [
       ...upper.map((p, i) => {
         const edge = i === 0 ? -0.04 : i === 4 ? 0.04 : 0;
