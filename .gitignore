@@ -1,4 +1,7 @@
 node_modules/
+# Local launcher survives checkouts of branches that predate it.
+/run.py
+__pycache__/
 .next/
 out/
 playwright-report/

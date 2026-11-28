@@ -4,6 +4,24 @@ A private, camera-first eyebrow guide built with Next.js, React, TypeScript, Can
 
 ## Install and run
 
+For the latest published code on this Mac or Linux checkout, run:
+
+```sh
+python run.py
+```
+
+The local `run.py` launcher stays in the project folder when you switch branches. It fetches **GitHub's latest `main` commit**, prints its ID and title, and installs, builds and opens that exact version in a separate temporary cache. Your selected branch, edits and uncommitted files stay untouched. Subsequent launches reuse the build if that commit and Node version are unchanged. Internet access and access to the GitHub repository are required; a failed update stops instead of silently showing an older version. Press Ctrl+C to stop the server. If port 3000 is busy, it prints and opens another available port.
+
+The launcher source is committed as `scripts/run_latest.py`. On a fresh clone, or to update the local launcher after pulling changes, install it once with:
+
+```sh
+cp scripts/run_latest.py run.py
+```
+
+`run.py` is deliberately ignored by Git so even checking out an older branch will leave the command available. It requires Python 3.8+, Node.js 22.20+ and npm 10+. On systems without a `python` command, use `python3 run.py`. Temporary caches may be removed by the operating system; the next launch rebuilds them.
+
+To work on the current branch instead:
+
 Use Node.js 22.20+ (Node 24 recommended) and npm 10+.
 
 ```sh
@@ -35,6 +53,7 @@ npm test
 npm run build
 npx playwright install chromium
 npm run test:e2e
+python3 -m unittest discover -s tests/launcher
 ```
 
 `npm run check` runs lint, types, unit tests and the production build. Browser tests start the production server, so build first. The suite covers desktop, iPhone-sized and iPad-sized Chromium views, permission denial, the actual local vision worker, synchronized moving camera frames, pointer and keyboard comparison, and camera-track release.
