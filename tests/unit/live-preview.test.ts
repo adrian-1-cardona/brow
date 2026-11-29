@@ -92,6 +92,77 @@ describe("live neural skin composite", () => {
     const inside = (50 * image.width + 60) * 4;
     expect(image.data.slice(inside, inside + 4)).toEqual(before.slice(inside, inside + 4));
   });
+  it("follows sudden darkening and recovery on the same model patch", () => {
+    const repaired = patch();
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    for (const exposure of [0.35, 0.1, 0.2, 1, 0.45]) {
+      const image = pixels(true);
+      for (let at = 0; at < image.data.length; at += 4)
+        for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * exposure);
+      const before = new Uint8ClampedArray(image.data);
+      expect(applyLiveRepair(image, [brow], repaired)).toBeGreaterThan(0);
+      const hair = (62 * image.width + 60) * 4, inside = (50 * image.width + 60) * 4;
+      expect(Array.from(image.data.slice(hair, hair + 3))).toEqual([180, 140, 110].map(c => Math.round(c * exposure)));
+      expect(image.data.slice(inside, inside + 4)).toEqual(before.slice(inside, inside + 4));
+    }
+  });
+  it("brightens an older dim repair immediately without a gain ceiling", () => {
+    const repaired = patch();
+    for (let at = 0; at < repaired.pixels.data.length; at += 4)
+      repaired.pixels.data.set([60, 50, 40], at);
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [60, 50, 40] }];
+    const image = pixels(true);
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([180, 140, 110]);
+  });
+  it("follows a large white balance shift without retaining the old warm patch", () => {
+    const repaired = patch(), ratios = [0.32, 0.45, 0.7];
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    const image = pixels(true);
+    for (let at = 0; at < image.data.length; at += 4)
+      for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * ratios[c]);
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([58, 63, 77]);
+  });
+  it("keeps faint stray-hair residue cleared when the same scene dims", () => {
+    const image = pixels(), repaired = patch();
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    for (let y = 56; y <= 67; y++) for (let x = 50; x <= 75; x++)
+      image.data.set([155, 115, 85, 255], (y * image.width + x) * 4);
+    for (let at = 0; at < image.data.length; at += 4)
+      for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * 0.35);
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([63, 49, 39]);
+  });
+  it("keeps the current camera pixels when all lighting anchors are unusable", () => {
+    const repaired = patch(), image = pixels(true);
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    for (let y = 17; y <= 19; y++) for (let x = 69; x <= 71; x++)
+      image.data.set([0, 0, 0, 255], (y * image.width + x) * 4);
+    const before = new Uint8ClampedArray(image.data);
+    expect(applyLiveRepair(image, [brow], repaired)).toBe(0);
+    expect(image.data).toEqual(before);
+  });
+  it("does not reuse uncorrected repair colors when no exposure samples were captured", () => {
+    const image = pixels(true), before = new Uint8ClampedArray(image.data), repaired = patch();
+    repaired.anchors = [];
+    expect(applyLiveRepair(image, [brow], repaired)).toBe(0);
+    expect(image.data).toEqual(before);
+  });
+  it("ignores a single shadowed sample when the other skin samples agree", () => {
+    const image = pixels(true), repaired = patch();
+    repaired.anchors = [0.25, 0.5, 0.75].map(x => ({ side: "left", local: { x, y: 0.32 }, color: [180, 140, 110] }));
+    for (let at = 0; at < image.data.length; at += 4)
+      for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * 0.35);
+    for (let y = 17; y <= 19; y++) for (let x = 44; x <= 46; x++)
+      image.data.set([12, 10, 8, 255], (y * image.width + x) * 4);
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([63, 49, 39]);
+  });
   it("erases dark stray hairs while leaving nearby skin-toned camera pixels mostly alone", () => {
     const image = pixels(true), before = new Uint8ClampedArray(image.data);
     applyLiveRepair(image, [brow], patch());
@@ -101,5 +172,51 @@ describe("live neural skin composite", () => {
     const skin = (62 * image.width + 70) * 4;
     expect(Math.abs(image.data[skin] - before[skin])).toBeLessThan(25);
     expect(Math.abs(image.data[skin + 1] - before[skin + 1])).toBeLessThan(25);
+  });
+  it("tapers individual real hair tips instead of preserving a broad shadow band", () => {
+    const image = pixels();
+    for (let y = 48; y <= 60; y++) {
+      image.data.set([25, 20, 15, 255], (y * image.width + 60) * 4);
+      for (let x = 85; x <= 95; x++) image.data.set([25, 20, 15, 255], (y * image.width + x) * 4);
+    }
+    const inside = image.data[(54 * image.width + 60) * 4];
+    applyLiveRepair(image, [brow], patch());
+    const tip = image.data[(56 * image.width + 60) * 4];
+    const denseEdge = image.data[(56 * image.width + 90) * 4];
+    expect(tip).toBeLessThan(denseEdge - 10);
+    expect(tip).toBeGreaterThan(25);
+    expect(image.data[(59 * image.width + 60) * 4]).toBeGreaterThan(170);
+    expect(image.data[(54 * image.width + 60) * 4]).toBe(inside);
+  });
+  it("clears low-contrast dark residue instead of leaving a partially faded grey band", () => {
+    const image = pixels();
+    for (let y = 56; y <= 67; y++) for (let x = 50; x <= 75; x++)
+      image.data.set([155, 115, 85, 255], (y * image.width + x) * 4);
+    applyLiveRepair(image, [brow], patch());
+    expect(Array.from(image.data.slice((62 * image.width + 60) * 4, (62 * image.width + 60) * 4 + 3))).toEqual([180, 140, 110]);
+  });
+  it("retains natural skin variation when the model only differs by a few levels", () => {
+    const image = pixels(), before = new Uint8ClampedArray(image.data), repaired = patch();
+    for (let at = 0; at < repaired.pixels.data.length; at += 4)
+      for (let c = 0; c < 3; c++) repaired.pixels.data[at + c] += 3;
+    applyLiveRepair(image, [brow], repaired);
+    expect(image.data).toEqual(before);
+  });
+  it("clears a grey halo even when its luminance matches the repaired skin", () => {
+    const image = pixels();
+    // Almost equal luminance, but a visibly cooler, less saturated hair halo.
+    for (let y = 56; y <= 67; y++) for (let x = 50; x <= 75; x++)
+      image.data.set([160, 145, 119, 255], (y * image.width + x) * 4);
+    applyLiveRepair(image, [brow], patch());
+    expect(Array.from(image.data.slice((62 * image.width + 60) * 4, (62 * image.width + 60) * 4 + 3))).toEqual([180, 140, 110]);
+  });
+  it("removes light stray hair without replacing the wider forehead context", () => {
+    const image = pixels();
+    for (let y = 56; y <= 67; y++) for (let x = 55; x <= 65; x++)
+      image.data.set([225, 215, 200, 255], (y * image.width + x) * 4);
+    image.data.set([120, 90, 70, 255], (20 * image.width + 60) * 4);
+    applyLiveRepair(image, [brow], patch());
+    expect(Array.from(image.data.slice((62 * image.width + 60) * 4, (62 * image.width + 60) * 4 + 3))).toEqual([180, 140, 110]);
+    expect(Array.from(image.data.slice((20 * image.width + 60) * 4, (20 * image.width + 60) * 4 + 3))).toEqual([120, 90, 70]);
   });
 });

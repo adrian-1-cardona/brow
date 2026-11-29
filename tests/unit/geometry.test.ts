@@ -15,6 +15,7 @@ import {
   toBrowLocal,
 } from "../../src/lib/geometry";
 import { defaultCalibration, type Point } from "../../src/lib/types";
+import { BrowGuideTracker } from "../../src/lib/brow-guide";
 
 function faceFixture(): Point[] {
   const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }));
@@ -243,8 +244,13 @@ describe("face-relative eyebrow geometry", () => {
     },
   );
 
-  it("keeps the reference shape aligned when the head rolls", () => {
+  it.each([false, true])("keeps the reference shape aligned when the head rolls (calibrated: %s)", (adjusted) => {
     const face = faceFixture();
+    const calibration = defaultCalibration();
+    if (adjusted) {
+      calibration.left.x = 0.03; calibration.left.y = 0.02;
+      calibration.right.x = -0.025; calibration.right.y = -0.015;
+    }
     const rotate = (p: Point) => ({
       x: 400 + (p.x - 400) * Math.cos(0.2) - (p.y - 300) * Math.sin(0.2),
       y: 300 + (p.x - 400) * Math.sin(0.2) + (p.y - 300) * Math.cos(0.2),
@@ -253,11 +259,11 @@ describe("face-relative eyebrow geometry", () => {
       const pixel = rotate({ x: p.x * 800, y: p.y * 600 });
       return { x: pixel.x / 800, y: pixel.y / 600 };
     });
-    const before = makeBrows(face, "soft-arch", defaultCalibration(), 800, 600);
+    const before = makeBrows(face, "soft-arch", calibration, 800, 600);
     const after = makeBrows(
       rolled,
       "soft-arch",
-      defaultCalibration(),
+      calibration,
       800,
       600,
     );
@@ -341,6 +347,53 @@ describe("front-facing pose", () => {
 });
 
 describe("tracking stabilization", () => {
+  it("does not move the brow when an eye corner is displaced by a finger", () => {
+    const smoother = new LandmarkSmoother(), face = faceFixture();
+    face[234] = { x: 0.25, y: 0.6 };
+    face[454] = { x: 0.75, y: 0.6 };
+    face[1] = { x: 0.5, y: 0.58 };
+    smoother.update(face, 0.9);
+    const closed = face.map(p => ({ ...p }));
+    closed[263] = { x: 0.67, y: 0.54 };
+    closed[362] = { ...closed[263] };
+    const actual = smoother.update(closed, 0.9);
+    for (const side of ["left", "right"] as const)
+      for (const id of [...BROW_INDICES[side].upper, ...BROW_INDICES[side].lower])
+        expect(actual[id]).toEqual(face[id]);
+  });
+  it("follows a slow, independent brow pull without leaving a smoothing gap", () => {
+    const smoother = new LandmarkSmoother(), face = faceFixture();
+    smoother.update(face, 0.95);
+    const pulled = face.map(p => ({ ...p }));
+    for (const id of [...BROW_INDICES.left.upper, ...BROW_INDICES.left.lower]) pulled[id].y += 0.004;
+    const actual = smoother.update(pulled, 0.95);
+    for (const id of [...BROW_INDICES.left.upper, ...BROW_INDICES.left.lower])
+      expect(actual[id].y).toBeCloseTo(pulled[id].y, 10);
+    for (const id of BROW_INDICES.right.upper)
+      expect(actual[id]).toEqual(face[id]);
+  });
+  it("tracks close-up zoom and roll with stable facial anchors while an eye is covered", () => {
+    const smoother = new LandmarkSmoother(), face = faceFixture();
+    face[234] = { x: 0.2, y: 0.55 }; face[454] = { x: 0.8, y: 0.55 };
+    face[1] = { x: 0.5, y: 0.6 }; face[4] = { x: 0.5, y: 0.56 };
+    face[6] = { x: 0.5, y: 0.42 }; face[168] = { x: 0.5, y: 0.38 };
+    face[197] = { x: 0.5, y: 0.45 }; face[195] = { x: 0.5, y: 0.49 };
+    const aspect = 800 / 600;
+    smoother.update(face, 0.95, aspect);
+    const close = face.map(p => {
+      const x = (p.x - 0.5) * aspect, y = p.y - 0.5;
+      return { x: 0.53 + 1.4 * (x * Math.cos(0.15) - y * Math.sin(0.15)) / aspect,
+        y: 0.6 + 1.4 * (x * Math.sin(0.15) + y * Math.cos(0.15)) };
+    });
+    close[263].y += 0.05;
+    close[362] = { ...close[263] };
+    const actual = smoother.update(close, 0.95, aspect);
+    for (const indices of Object.values(BROW_INDICES))
+      for (const id of [...indices.upper, ...indices.lower]) {
+        expect(actual[id].x).toBeCloseTo(close[id].x, 10);
+        expect(actual[id].y).toBeCloseTo(close[id].y, 10);
+      }
+  });
   it("follows whole-face translation, scale and roll without smoothing lag", () => {
     const smoother = new LandmarkSmoother();
     const face = faceFixture();
@@ -364,5 +417,55 @@ describe("tracking stabilization", () => {
     expect(result[0].x).toBeLessThan(0.501);
     smoother.update([], 0.8);
     expect(smoother.update([{ x: 0.7, y: 0.2 }], 0.8)[0].x).toBe(0.7);
+  });
+});
+
+describe("brow-attached grooming guide", () => {
+  const brows = (face: Point[]) => makeBrows(face, "soft-arch", defaultCalibration(), 800, 600);
+  it("follows local downward bending while keeping the other brow and camera pixels separate", () => {
+    const tracker = new BrowGuideTracker(), face = faceFixture();
+    const before = brows(face);
+    tracker.update(before, "soft-arch");
+    const pulled = face.map(p => ({ ...p }));
+    for (const edge of [BROW_INDICES.left.upper, BROW_INDICES.left.lower]) {
+      pulled[edge[1]].y += 0.02;
+      pulled[edge[2]].y += 0.04;
+      pulled[edge[3]].y += 0.02;
+    }
+    const unwarped = brows(pulled), after = tracker.update(unwarped, "soft-arch");
+    const middle = before[0].polygon.findIndex(p => Math.abs(toBrowLocal(p, before[0]).x - 0.5) < 0.02);
+    expect(middle).toBeGreaterThanOrEqual(0);
+    expect(after[0].polygon[middle].y - before[0].polygon[middle].y).toBeGreaterThan(20);
+    expect(after[1]).toEqual(before[1]);
+    expect(after[0].sourcePolygon).toEqual(unwarped[0].sourcePolygon);
+    expect(after[0].eyePolygon).toEqual(unwarped[0].eyePolygon);
+    expect(unwarped[0].polygon).toEqual(before[0].polygon);
+    expect(tracker.update(before, "soft-arch")).toEqual(before);
+  });
+  it("scales and rolls the same guide when moving closer, with an eyelid closed", () => {
+    const tracker = new BrowGuideTracker(), face = faceFixture();
+    const before = tracker.update(brows(face), "soft-arch");
+    const move = (p: Point): Point => {
+      const x = p.x * 800 - 400, y = p.y * 600 - 300;
+      return { x: (420 + 1.5 * (x * Math.cos(0.13) - y * Math.sin(0.13))) / 800,
+        y: (310 + 1.5 * (x * Math.sin(0.13) + y * Math.cos(0.13))) / 600 };
+    };
+    const close = face.map(move);
+    close[362] = { ...close[263] };
+    const after = tracker.update(brows(close), "soft-arch");
+    before.forEach((brow, side) => brow.polygon.forEach((p, i) => {
+      const expected = move({ x: p.x / 800, y: p.y / 600 });
+      expect(after[side].polygon[i].x).toBeCloseTo(expected.x * 800, 8);
+      expect(after[side].polygon[i].y).toBeCloseTo(expected.y * 600, 8);
+    }));
+  });
+  it("retains its reference through temporary tracking loss and resets for a new shape", () => {
+    const tracker = new BrowGuideTracker(), face = faceFixture();
+    tracker.update(brows(face), "first");
+    for (const edge of [BROW_INDICES.left.upper, BROW_INDICES.left.lower]) face[edge[2]].y += 0.04;
+    const raw = brows(face), pulled = tracker.update(raw, "first");
+    tracker.update([], "first");
+    expect(tracker.update(raw, "first")).toEqual(pulled);
+    expect(tracker.update(raw, "new-shape-or-calibration")).toEqual(raw);
   });
 });

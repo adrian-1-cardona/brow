@@ -17,6 +17,7 @@ import {
   outline,
 } from "@/lib/render";
 import { TipTracker } from "@/lib/tip-tracker";
+import { BrowGuideTracker } from "@/lib/brow-guide";
 import { LiveStylePreview, type PreviewStatus } from "@/lib/live-preview";
 import {
   type Brow,
@@ -199,6 +200,7 @@ export function useBrowCamera(options: CameraOptions) {
       // use a classic worker so MediaPipe can load its wasm scripts.
       worker = new Worker("/vision/worker.js");
       const smoother = new LandmarkSmoother();
+      const guideTracker = new BrowGuideTracker();
       let ready = false,
         busy = false,
         face: Point[] = [],
@@ -323,7 +325,8 @@ export function useBrowCamera(options: CameraOptions) {
           tip = null;
         }
         trackingWasGood = safe;
-        const brows = safe
+        const guideKey = JSON.stringify([settings.style, settings.calibration]);
+        const brows = guideTracker.update(safe
           ? makeBrows(
               face,
               settings.style,
@@ -331,7 +334,7 @@ export function useBrowCamera(options: CameraOptions) {
               frame.width,
               frame.height,
             )
-          : [];
+          : [], guideKey);
         browsRef.current = brows;
         originalCtx.drawImage(frame, 0, 0);
         proposedCtx.drawImage(frame, 0, 0);
@@ -339,7 +342,7 @@ export function useBrowCamera(options: CameraOptions) {
         let livePreviewStatus: PreviewStatus = "waiting";
         if (safe && settings.preview && brows.length === 2) {
           const image = context.getImageData(0, 0, frame.width, frame.height);
-          const preview = livePreview.render(image, brows, now, JSON.stringify([settings.style, settings.calibration]));
+          const preview = livePreview.render(image, brows, now, guideKey);
           changed = preview.changed;
           livePreviewStatus = preview.status;
           if (preview.status === "changed" && settings.patches.some((p) => p.verified))

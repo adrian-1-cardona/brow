@@ -123,6 +123,7 @@ function makeBrow(
   }
   const rawLength = observedLength * profile.length;
   const length = rawLength * clamp(adjustment.width, 0.9, 1.12);
+  const screenRight = observedAxis.x < 0 ? -1 : 1;
   const brow: Brow = {
     side,
     origin: {
@@ -131,13 +132,13 @@ function makeBrow(
         observedLength *
           (profile.offset[0] * observedAxis.x +
             profile.offset[1] * observedNormal.x) +
-        rawLength * adjustment.x,
+        rawLength * (adjustment.x * observedAxis.x * screenRight + adjustment.y * observedNormal.x),
       y:
         inner.y +
         observedLength *
           (profile.offset[0] * observedAxis.y +
-            profile.offset[1] * observedNormal.y) -
-        rawLength * adjustment.y,
+            profile.offset[1] * observedNormal.y) +
+        rawLength * (adjustment.x * observedAxis.y * screenRight + adjustment.y * observedNormal.y),
     },
     axis,
     normal,
@@ -303,24 +304,54 @@ export class LandmarkSmoother {
     }
     // Follow head translation, scale and roll immediately; smooth only the
     // remaining landmark noise in the moving face's coordinate system.
-    let align = (p: Point): Point => p;
-    const a = this.previous[33], b = this.previous[263];
-    const nextA = points[33], nextB = points[263];
-    if (a && b && nextA && nextB) {
-      const dx = (b.x - a.x) * aspect, dy = b.y - a.y;
-      const denominator = dx * dx + dy * dy;
-      if (denominator > 1e-6) {
-        const nx = (nextB.x - nextA.x) * aspect, ny = nextB.y - nextA.y;
-        const real = (nx * dx + ny * dy) / denominator;
-        const imaginary = (ny * dx - nx * dy) / denominator;
-        align = (p) => ({
-          x: nextA.x + (real * (p.x - a.x) * aspect - imaginary * (p.y - a.y)) / aspect,
-          y: nextA.y + imaginary * (p.x - a.x) * aspect + real * (p.y - a.y),
-        });
+    let align = (p: Point): Point => ({ ...p });
+    const fit = (ids: number[]) => {
+      const valid = ids.filter(id => this.previous[id] && points[id] &&
+        Number.isFinite(this.previous[id].x + this.previous[id].y + points[id].x + points[id].y));
+      if (valid.length < 2) return false;
+      const mean = (face: Point[]) => valid.reduce((sum, id) => ({
+        x: sum.x + face[id].x / valid.length,
+        y: sum.y + face[id].y / valid.length,
+      }), { x: 0, y: 0 });
+      const a = mean(this.previous), b = mean(points);
+      let denominator = 0, real = 0, imaginary = 0;
+      for (const id of valid) {
+        const dx = (this.previous[id].x - a.x) * aspect, dy = this.previous[id].y - a.y;
+        const nx = (points[id].x - b.x) * aspect, ny = points[id].y - b.y;
+        denominator += dx * dx + dy * dy;
+        real += nx * dx + ny * dy;
+        imaginary += ny * dx - nx * dy;
       }
+      if (denominator < 1e-6) return false;
+      real /= denominator; imaginary /= denominator;
+      align = p => ({
+        x: b.x + (real * (p.x - a.x) * aspect - imaginary * (p.y - a.y)) / aspect,
+        y: b.y + imaginary * (p.x - a.x) * aspect + real * (p.y - a.y),
+      });
+      return true;
+    };
+    // A finger closing an eye must not drag the other brow through the head
+    // transform. Nose and cheek anchors remain independent of eyelid motion.
+    if (!fit([1, 4, 6, 168, 197, 195, 234, 454])) fit([33, 263]);
+    const browMotion = new Map<number, Point>();
+    for (const indices of Object.values(BROW_INDICES)) {
+      const ids = [...indices.upper, ...indices.lower].filter(id => points[id] && this.previous[id]);
+      if (ids.length !== 10) continue;
+      const residuals = ids.map(id => {
+        const old = align(this.previous[id]);
+        return { x: points[id].x - old.x, y: points[id].y - old.y };
+      });
+      const median = (axis: "x" | "y") => {
+        const values = residuals.map(p => p[axis]).sort((a, b) => a - b);
+        return (values[4] + values[5]) / 2;
+      };
+      const motion = { x: median("x"), y: median("y") };
+      ids.forEach(id => browMotion.set(id, motion));
     }
     this.previous = points.map((p, i) => {
       const old = align(this.previous[i]);
+      const motion = browMotion.get(i);
+      if (motion) { old.x += motion.x; old.y += motion.y; }
       const movement = distance(p, old);
       // smooth small jitters without lagging behind bigger moves.
       const alpha = clamp(1 - stability + movement * 64, 0.18, 1);
