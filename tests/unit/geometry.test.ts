@@ -5,6 +5,7 @@ import {
   coverTransform,
   displayToSource,
   fromBrowLocal,
+  isFrontFacing,
   isProtected,
   LandmarkSmoother,
   makeBrows,
@@ -322,6 +323,21 @@ describe("camera coordinate transformations", () => {
       x: -200,
       y: 0,
     }));
+});
+
+describe("front-facing pose", () => {
+  it("keeps the guide when one eye is closed or covered during close-up grooming", () => {
+    const face = faceFixture();
+    face[454] = { x: 0.78, y: 0.52 };
+    face[234] = { x: 0.22, y: 0.52 };
+    face[1] = { x: 0.5, y: 0.55 };
+    expect(isFrontFacing(face)).toBe(true);
+    // Collapse one eye span the way a finger-covered lid can.
+    face[362] = { ...face[263] };
+    expect(isFrontFacing(face)).toBe(true);
+    face[1] = { x: 0.72, y: 0.55 };
+    expect(isFrontFacing(face)).toBe(false);
+  });
 });
 
 describe("tracking stabilization", () => {

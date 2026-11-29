@@ -70,4 +70,36 @@ describe("live neural skin composite", () => {
       expect(image.data.slice(at, at + 4)).toEqual(before.slice(at, at + 4));
     }
   });
+  it("matches the current exposure immediately while a fresh model result is pending", () => {
+    const image = pixels(true);
+    for (let at = 0; at < image.data.length; at += 4)
+      for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * 0.75);
+    const repaired = patch();
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([135, 105, 83]);
+  });
+  it("matches per-channel camera color changes without modifying protected hair", () => {
+    const image = pixels(true), ratios = [0.8, 0.9, 1.1];
+    for (let at = 0; at < image.data.length; at += 4)
+      for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * ratios[c]);
+    const before = new Uint8ClampedArray(image.data), repaired = patch();
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    applyLiveRepair(image, [brow], repaired);
+    const at = (62 * image.width + 60) * 4;
+    expect(Array.from(image.data.slice(at, at + 3))).toEqual([144, 126, 121]);
+    const inside = (50 * image.width + 60) * 4;
+    expect(image.data.slice(inside, inside + 4)).toEqual(before.slice(inside, inside + 4));
+  });
+  it("erases dark stray hairs while leaving nearby skin-toned camera pixels mostly alone", () => {
+    const image = pixels(true), before = new Uint8ClampedArray(image.data);
+    applyLiveRepair(image, [brow], patch());
+    const hair = (62 * image.width + 60) * 4;
+    expect(image.data[hair]).toBeGreaterThan(160);
+    // Skin just beside the hair strand should not become a shaded patch.
+    const skin = (62 * image.width + 70) * 4;
+    expect(Math.abs(image.data[skin] - before[skin])).toBeLessThan(25);
+    expect(Math.abs(image.data[skin + 1] - before[skin + 1])).toBeLessThan(25);
+  });
 });

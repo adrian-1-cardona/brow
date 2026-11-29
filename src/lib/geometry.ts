@@ -264,6 +264,33 @@ export function sourceToDisplay(
   };
 }
 
+// Prefer cheeks/nose over eye spans so a closed or finger-covered eye does not
+// drop the red guide during close-up grooming.
+export function isFrontFacing(face: Point[]): boolean {
+  const leftCheek = face[454],
+    rightCheek = face[234],
+    nose = face[1];
+  if (leftCheek && rightCheek && nose) {
+    const width = Math.abs(leftCheek.x - rightCheek.x);
+    if (width > 0.12) {
+      const mid = (leftCheek.x + rightCheek.x) / 2;
+      return Math.abs(nose.x - mid) / width < 0.28;
+    }
+  }
+  const leftOuter = face[263],
+    rightOuter = face[33],
+    leftInner = face[362],
+    rightInner = face[133];
+  if (!leftOuter || !rightOuter || !leftInner || !rightInner) return false;
+  const leftSpan = Math.abs(leftOuter.x - leftInner.x);
+  const rightSpan = Math.abs(rightOuter.x - rightInner.x);
+  if (leftSpan < 1e-4 && rightSpan < 1e-4) return false;
+  // Close-up or one covered eye: keep the guide if either eye span is usable.
+  if (leftSpan < 1e-4 || rightSpan < 1e-4)
+    return Math.max(leftSpan, rightSpan) > 0.02;
+  return Math.max(leftSpan, rightSpan) / Math.min(leftSpan, rightSpan) < 3.2;
+}
+
 export class LandmarkSmoother {
   private previous: Point[] = [];
   reset() {

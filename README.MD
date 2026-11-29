@@ -116,7 +116,7 @@ On iPhone/iPad, use Safari’s Share → Add to Home Screen. On supported deskto
 
 ## Devices and performance
 
-Target devices are iPhone 12 or newer and current iPads on iOS/iPadOS 17+, current desktop Chrome/Edge, and Safari 17+. A camera, WebAssembly, Worker, OffscreenCanvas and `createImageBitmap` support are required. Canvas output is capped at 640 pixels wide on smaller screens and 960 on desktop. Face inference is adaptive and capped near 25 Hz; optional hand detection is throttled near 6 Hz. Camera rendering uses new video frames and there is no overlapping inference queue. Stop/background/unmount releases tracks, video resources, models and animation callbacks.
+Target devices are iPhone 12 or newer and current iPads on iOS/iPadOS 17+, current desktop Chrome/Edge, and Safari 17+. A camera, WebAssembly, Worker, OffscreenCanvas and `createImageBitmap` support are required. Canvas output is capped at 640 pixels wide on smaller screens and 960 on desktop. Face inference adapts to processing time and can use each frame of the 30 fps camera; optional hand detection is throttled near 6 Hz. Camera rendering uses new video frames and there is no overlapping inference queue. Stop/background/unmount releases tracks, video resources, models and animation callbacks.
 
 Desktop, iPhone-sized and iPad-sized browser automation do not replace physical iPhone/iPad validation. Actual Apple-device camera orientation, heat, battery use, tracking quality and Safari/PWA performance require hands-on testing before a production release. Firefox and embedded/in-app browsers are not verified. Unsupported devices receive a recoverable error instead of a simulated feed.
 

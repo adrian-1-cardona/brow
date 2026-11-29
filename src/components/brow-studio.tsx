@@ -88,7 +88,7 @@ export default function BrowStudio() {
     stability,
     hands,
     preview: compare,
-    previewOutline: compare && finishedLook,
+    previewOutline: compare,
     review,
     brush,
     patches,

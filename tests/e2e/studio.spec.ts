@@ -6,7 +6,9 @@ import {
   fromBrowLocal,
   polygonDistance,
   isProtected,
+  toBrowLocal,
 } from "../../src/lib/geometry";
+import { rowSpans } from "../../src/lib/render";
 import { defaultCalibration, type Point } from "../../src/lib/types";
 import { previewPolygon } from "../../src/lib/live-preview";
 
@@ -22,6 +24,7 @@ async function streamFixture(page: Page, face?: string) {
         fixtureHandReady: boolean;
         fixtureWorkerCount: number;
         fixtureShift: number;
+        fixtureBrightness: number;
       };
       state.fixtureTracks = [];
       state.fixtureWorkerErrors = [];
@@ -30,6 +33,7 @@ async function streamFixture(page: Page, face?: string) {
       state.fixtureHandReady = false;
       state.fixtureWorkerCount = 0;
       state.fixtureShift = 0;
+      state.fixtureBrightness = 1;
       const NativeWorker = window.Worker;
       window.Worker = class extends NativeWorker {
         constructor(url: string | URL, options?: WorkerOptions) {
@@ -66,6 +70,8 @@ async function streamFixture(page: Page, face?: string) {
                 canvas.width / image.width,
                 canvas.height / image.height,
               );
+              ctx.save();
+              ctx.filter = `brightness(${state.fixtureBrightness})`;
               ctx.drawImage(
                 image,
                 (canvas.width - image.width * scale) / 2 + state.fixtureShift,
@@ -73,13 +79,14 @@ async function streamFixture(page: Page, face?: string) {
                 image.width * scale,
                 image.height * scale,
               );
+              ctx.restore();
             } else {
               ctx.fillStyle = "#baad8b";
               ctx.fillRect(0, 0, 640, 480);
             }
             // change the corner so we can check both views stay live.
             ctx.fillStyle = counter++ % 2 ? "#c0a080" : "#8090a0";
-            ctx.fillRect(0, 0, 100, 100);
+            ctx.fillRect(0, 0, 40, 40);
             if (state.fixtureStray) {
               ctx.fillStyle = "#15110e";
               ctx.fillRect(
@@ -709,6 +716,47 @@ test("moves the repaired brow with the face between model updates and discards i
   await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Soft Arch/ }).click();
   await expect(page.getByText("Preparing live preview…", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).click();
+  release!();
+});
+
+test("matches changing camera exposure before the next repair returns", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for the live exposure check.");
+  await streamFixture(page, "data:image/jpeg;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Soft Arch/ }).click();
+  await page.getByRole("button", { name: "View proposed result" }).click();
+  await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
+  const frame = await page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement) => ({
+    width: canvas.width, height: canvas.height,
+    face: (window as unknown as { fixtureFace: Point[] }).fixtureFace,
+  }));
+  const brow = makeBrows(frame.face, "soft-arch", defaultCalibration(), frame.width, frame.height)[0];
+  const columns = (polygon: Point[]) => polygon.map(p => { const local = toBrowLocal(p, brow); return { x: local.y, y: local.x }; });
+  const outlineTop = Math.max(...rowSpans(columns(brow.polygon), 0.5));
+  const repairTop = Math.max(...rowSpans(columns(previewPolygon(brow)), 0.5));
+  const point = fromBrowLocal({ x: 0.5, y: (outlineTop + repairTop) / 2 }, brow);
+  let release: (() => void) | undefined, blocked = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/live-preview", async route => {
+    blocked++;
+    await gate;
+    try { await route.fulfill({ status: 503, body: "unavailable" }); } catch { /* Stop cancels it. */ }
+  });
+  await expect.poll(() => blocked).toBe(1);
+  const red = () => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement, p) => {
+    const data = canvas.getContext("2d")!.getImageData(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 3).data;
+    let sum = 0; for (let at = 0; at < data.length; at += 4) sum += data[at];
+    return sum / 9;
+  }, point);
+  const before = await red();
+  await page.evaluate(() => { (window as unknown as { fixtureBrightness: number }).fixtureBrightness = 0.75; });
+  await expect.poll(red, { timeout: 1500 }).toBeLessThan(before * 0.86);
+  expect(await red()).toBeGreaterThan(before * 0.6);
+  await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
+  expect(blocked).toBe(1);
   await page.getByRole("button", { name: "Stop camera" }).click();
   release!();
 });

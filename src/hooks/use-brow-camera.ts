@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   displayToSource,
   inBrowRegion,
+  isFrontFacing,
   isProtected,
   LandmarkSmoother,
   makeBrows,
@@ -307,15 +308,9 @@ export function useBrowCamera(options: CameraOptions) {
         }
         const fresh =
           ready && face.length > 0 && now - faceTime < 280 && goodFrames >= 4;
-        // pause the guide when the face turns too far.
-        const leftEye =
-          face[362] && face[263] ? Math.abs(face[362].x - face[263].x) : 0;
-        const rightEye =
-          face[133] && face[33] ? Math.abs(face[133].x - face[33].x) : 0;
-        const frontFacing =
-          leftEye > 0 &&
-          rightEye > 0 &&
-          Math.max(leftEye, rightEye) / Math.min(leftEye, rightEye) < 1.85;
+        // Cheeks/nose keep the red guide when an eye is shut or a finger
+        // pulls the brow down during close-up plucking.
+        const frontFacing = fresh && isFrontFacing(face);
         const safe = fresh && light >= 42 && frontFacing;
         if (safe) {
           context.drawImage(trackedFrame, 0, 0);
@@ -351,9 +346,13 @@ export function useBrowCamera(options: CameraOptions) {
             changed += applyVerifiedPatches(image, brows, settings.patches);
           proposedCtx.putImageData(image, 0, 0);
         } else livePreview.reset();
-        outline(originalCtx, brows, Math.max(1.25, frame.width / 720));
-        if (settings.previewOutline)
-          outline(proposedCtx, brows, Math.max(1.25, frame.width / 720));
+        const guideWidth = Math.max(
+          1.35,
+          frame.width / 640,
+          ...brows.map((b) => b.length * 0.018),
+        );
+        outline(originalCtx, brows, guideWidth);
+        if (settings.previewOutline) outline(proposedCtx, brows, guideWidth);
         if (settings.review)
           drawPatchMarkers(originalCtx, brows, settings.patches);
         if (now - lastTip > 85) {
@@ -413,7 +412,9 @@ export function useBrowCamera(options: CameraOptions) {
           );
           lastUi = now;
         }
-        const interval = Math.max(settings.hands ? 85 : 40, elapsed * 1.1);
+        // At a 30 fps camera, a 40 ms minimum skips alternate frames. Leave
+        // enough room to submit every camera frame when inference can keep up.
+        const interval = Math.max(settings.hands ? 85 : 28, elapsed * 1.1);
         if (ready && !busy && now - lastSubmit >= interval) {
           busy = true;
           lastSubmit = now;
