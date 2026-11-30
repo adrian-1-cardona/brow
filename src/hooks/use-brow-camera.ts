@@ -137,8 +137,8 @@ export function useBrowCamera(options: CameraOptions) {
         audio: false,
         video: {
           facingMode: "user",
-          width: { ideal: 1280 },
-          height: { ideal: 960 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
           frameRate: { ideal: 30, max: 30 },
         },
       });
@@ -170,9 +170,8 @@ export function useBrowCamera(options: CameraOptions) {
             "The camera was interrupted. Enable it again when it is available.",
           );
       });
-      const maxWidth = window.matchMedia("(max-width: 768px)").matches
-        ? 640
-        : 960;
+      // Preserve camera detail on phones as well as desktop displays.
+      const maxWidth = 1920;
       const frame = document.createElement("canvas");
       frame.width = Math.min(video.videoWidth, maxWidth);
       frame.height = Math.round(
@@ -421,7 +420,13 @@ export function useBrowCamera(options: CameraOptions) {
             submittedFrame.height = frame.height;
           }
           submittedCtx.drawImage(video, 0, 0, frame.width, frame.height);
-          createImageBitmap(submittedFrame)
+          // Landmarks are normalized: inference can use a smaller bitmap
+          // while the retained, matched display frame stays in full HD.
+          createImageBitmap(submittedFrame, {
+            resizeWidth: Math.min(960, submittedFrame.width),
+            resizeHeight: Math.round(submittedFrame.height * Math.min(960, submittedFrame.width) / submittedFrame.width),
+            resizeQuality: "high",
+          })
             .then((bitmap) => {
               if (cancelled) {
                 bitmap.close();

@@ -11,9 +11,9 @@ import {
 import { defaultCalibration, type Point } from "../../src/lib/types";
 import { previewPolygon } from "../../src/lib/live-preview";
 
-async function streamFixture(page: Page, face?: string) {
+async function streamFixture(page: Page, face?: string, size = { width: 640, height: 480 }) {
   await page.addInitScript(
-    ({ face }) => {
+    ({ face, size }) => {
       const state = window as unknown as {
         fixtureTracks: MediaStreamTrack[];
         fixtureFace: Point[];
@@ -58,8 +58,8 @@ async function streamFixture(page: Page, face?: string) {
         configurable: true,
         value: async () => {
           const canvas = document.createElement("canvas");
-          canvas.width = 640;
-          canvas.height = 480;
+          canvas.width = size.width;
+          canvas.height = size.height;
           const ctx = canvas.getContext("2d")!;
           const image = new Image();
           if (face) {
@@ -120,7 +120,7 @@ async function streamFixture(page: Page, face?: string) {
         },
       });
     },
-    { face },
+    { face, size },
   );
 }
 
@@ -886,5 +886,21 @@ test("keeps guides visible when the preview's forward-facing gate rejects the po
   await expect(page.getByText("Guide active · face forward for finished preview", { exact: true })).toBeVisible();
   await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
   await expect(page.locator(".tracking-hint")).not.toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).click();
+});
+
+
+test("preserves a full HD camera frame on every viewport while tracking brows", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for full HD camera verification.");
+  await streamFixture(page, "data:image/png;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"), { width: 1920, height: 1080 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  for (const id of ["original-canvas", "proposed-canvas"]) {
+    const size = await page.getByTestId(id).evaluate((canvas: HTMLCanvasElement) => ({ width: canvas.width, height: canvas.height }));
+    expect(size).toEqual({ width: 1920, height: 1080 });
+  }
+  await page.getByRole("button", { name: /Hunter/ }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Stop camera" }).click();
 });

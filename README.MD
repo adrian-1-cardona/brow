@@ -141,3 +141,6 @@ References: [MediaPipe Face Landmarker](https://developers.google.com/edge/media
 
 
 Red guides can remain active at oblique angles while the brow landmarks are fresh and visible. The finished repair separately requires a forward-facing pose; turning the face pauses only the repair, with a compact status message. Cropped-out brows are rejected individually. Large or temporarily undetected faces get a padded detector-input retry, with landmarks transformed back into the unchanged camera frame; this improves close-up recovery but cannot recover a brow the detector cannot see.
+
+
+The camera requests 1920×1080 at up to 30 fps where supported. Both display canvases retain up to 1920 pixels of source width on every viewport; only the worker's inference bitmap is reduced to 960 pixels wide. Normalized landmarks map back onto the retained full-resolution camera frame. Lower-resolution cameras retain their available native resolution without artificial upscaling.
