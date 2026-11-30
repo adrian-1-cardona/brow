@@ -43,7 +43,9 @@ export function browsObstructed(image: ImageData, brows: Brow[]): boolean {
       ...brow.sourcePolygon.map((p) => toBrowLocal(p, frame).y),
     );
     const skin = sample(fromBrowLocal({ x: 0.4, y: top + 0.15 }, frame));
-    if (skin === null) return true;
+    // A close-up may crop the forehead reference while the brow itself is
+    // still visible. Missing context is not evidence of glasses or a tool.
+    if (skin === null) return false;
     const head = brow.sourcePolygon[brow.sourcePolygon.length - 1];
     let dark = 0;
     for (const u of [-0.16, -0.1, -0.04])
@@ -52,7 +54,7 @@ export function browsObstructed(image: ImageData, brows: Brow[]): boolean {
           x: head.x + fieldLength * (u * frame.axis.x - v * frame.normal.x),
           y: head.y + fieldLength * (u * frame.axis.y - v * frame.normal.y),
         });
-        if (value !== null && value < skin * 0.6 && skin - value > 25) dark++;
+        if (value !== null && value < skin * 0.4 && skin - value > 40) dark++;
       }
     return dark >= 7;
   });

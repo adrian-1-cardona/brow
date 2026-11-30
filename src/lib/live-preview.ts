@@ -2,7 +2,7 @@ import { clamp, fromBrowLocal, pointInPolygon, toBrowLocal } from "./geometry";
 import { browsObstructed, inSpans, rowSpans } from "./render";
 import type { Brow, BrowSide, Point } from "./types";
 
-export type PreviewStatus = "waiting" | "preparing" | "unavailable" | "obstructed" | "changed" | "angle";
+export type PreviewStatus = "waiting" | "preparing" | "unavailable" | "obstructed" | "changed";
 
 // The repair needs context beyond the landmark band, including outer tails.
 function browBand(brow: Brow, above: number, head: number, tail: number): Point[] {
@@ -30,12 +30,19 @@ export type RepairPatch = {
 
 type SkinAnchor = { side: BrowSide; local: Point; color: number[] };
 
+// Saturated green tools must never become skin-color references or disappear
+// beneath a cached repair. Test chroma rather than a fixed camera brightness.
+function isGreenTool(r: number, g: number, b: number): boolean {
+  return g > r * 1.12 && g > b * 1.08 && g - Math.min(r, b) > 12;
+}
+
 function sampleSkin(image: ImageData, p: Point): number[] | null {
   const x = Math.round(p.x), y = Math.round(p.y);
   if (x < 1 || y < 1 || x >= image.width - 1 || y >= image.height - 1) return null;
   const color = [0, 0, 0];
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const at = ((y + dy) * image.width + x + dx) * 4;
+    if (isGreenTool(image.data[at], image.data[at + 1], image.data[at + 2])) return null;
     for (let c = 0; c < 3; c++) color[c] += image.data[at + c] / 9;
   }
   // Dim skin is still a useful exposure reference. Only reject black or
@@ -86,6 +93,39 @@ function exposureGain(image: ImageData, brow: Brow, anchors?: SkinAnchor[]): num
   // Never silently cap a large exposure change: that leaves a bright/dark
   // stamp. If the measurement is implausible, leave the camera untouched.
   return gain.every(value => Number.isFinite(value) && value >= 0.08 && value <= 8) ? gain : null;
+}
+
+// Use this frame's nearby skin as the color envelope. A model may invent
+// texture, but it cannot supply a foreign background or an old shadow color.
+function currentSkin(image: ImageData, brow: Brow, gain: number[], anchors?: SkinAnchor[]): { u: number; color: number[] }[] {
+  return (anchors || []).filter(a => a.side === brow.side).flatMap(anchor => {
+    const color = sampleSkin(image, fromBrowLocal(anchor.local, brow));
+    // Reject a tool/shadow crossing one anchor instead of dragging the whole
+    // repair toward that outlier. Exposure was measured robustly above.
+    const consistent = color && color.every((value, c) => {
+      const expected = anchor.color[c] * gain[c];
+      return value >= expected * 0.6 && value <= expected * 1.6;
+    });
+    return consistent ? [{ u: anchor.local.x, color }] : [];
+  });
+}
+
+function toolMask(image: CameraPixels, brows: Brow[]): Uint8Array {
+  const mask = new Uint8Array(image.width * image.height);
+  const points = brows.flatMap(previewPolygon);
+  const minX = Math.max(0, Math.floor(Math.min(...points.map(p => p.x))) - 2);
+  const maxX = Math.min(image.width - 1, Math.ceil(Math.max(...points.map(p => p.x))) + 2);
+  const minY = Math.max(0, Math.floor(Math.min(...points.map(p => p.y))) - 2);
+  const maxY = Math.min(image.height - 1, Math.ceil(Math.max(...points.map(p => p.y))) + 2);
+  for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+    const at = (y * image.width + x) * 4;
+    if (!isGreenTool(image.data[at], image.data[at + 1], image.data[at + 2])) continue;
+    // Include the antialiased rim so it cannot acquire a skin-colored halo.
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+      if (x + dx >= 0 && x + dx < image.width && y + dy >= 0 && y + dy < image.height)
+        mask[(y + dy) * image.width + x + dx] = 1;
+  }
+  return mask;
 }
 
 // Called only for pixels already outside the protected scanline spans. Work in
@@ -246,10 +286,12 @@ export function applyLiveRepair(image: ImageData, brows: Brow[], patch: RepairPa
     const camera: CameraPixels = { width: image.width, height: image.height, data: new Uint8ClampedArray(image.data) };
     // Measure both brows before changing any pixels. Exposure/white balance
     // then follows the current frame even while the next model job is pending.
+    const tools = toolMask(camera, brows);
     const gains = new Map(brows.map(b => [b.side, exposureGain(image, b, patch.anchors)]));
     for (const brow of brows) {
       const gain = gains.get(brow.side);
       if (!gain) continue;
+      const skinSamples = currentSkin(image, brow, gain, patch.anchors);
       const captured = patch.brows.find(b => b.side === brow.side);
       if (!captured || Math.abs(brow.axis.x * captured.axis.y - brow.axis.y * captured.axis.x) > 0.3 || brow.length / captured.length < 0.75 || brow.length / captured.length > 1.35) continue;
       // The model needs a wide context mask, but only the natural hair band
@@ -264,6 +306,7 @@ export function applyLiveRepair(image: ImageData, brows: Brow[], patch: RepairPa
       const outerFeather = Math.max(2.5, brow.length * 0.035);
       const tipWidth = clamp(brow.length * 0.014, 1.8, 2.5);
       const detailStrip = new Map<number, number>();
+      const skinColumns = new Map<number, number[]>();
       for (let y = minY; y <= maxY; y++) {
         const source = rowSpans(region, y);
         const protectedRows = brows.flatMap(b => [-0.001, 0, 0.001].map(dy => rowSpans(b.polygon, y + dy)));
@@ -273,6 +316,7 @@ export function applyLiveRepair(image: ImageData, brows: Brow[], patch: RepairPa
         const dy = y - brow.origin.y;
         for (let span = 0; span < source.length; span += 2)
           for (let x = Math.max(0, Math.ceil(source[span])); x <= Math.min(image.width - 1, Math.floor(source[span + 1])); x++) {
+            if (tools[y * image.width + x]) continue;
             if (protectedRows.some(row => inSpans(x, row, 0.3)) || eyeRows.some(row => inSpans(x, row, 0.001))) continue;
             const dx = x - brow.origin.x;
             const u = (dx * brow.axis.x + dy * brow.axis.y) * inverseLength;
@@ -300,9 +344,20 @@ export function applyLiveRepair(image: ImageData, brows: Brow[], patch: RepairPa
             const a = (iy * textureWidth + ix) * 4, b = a + 4;
             const c = a + textureWidth * 4, d = c + 4;
             const wa = (1 - fx) * (1 - fy), wb = fx * (1 - fy), wc = (1 - fx) * fy, wd = fx * fy;
-            const modelR = (texture[a] * wa + texture[b] * wb + texture[c] * wc + texture[d] * wd) * gain[0];
-            const modelG = (texture[a + 1] * wa + texture[b + 1] * wb + texture[c + 1] * wc + texture[d + 1] * wd) * gain[1];
-            const modelB = (texture[a + 2] * wa + texture[b + 2] * wb + texture[c + 2] * wc + texture[d + 2] * wd) * gain[2];
+            let modelR = (texture[a] * wa + texture[b] * wb + texture[c] * wc + texture[d] * wd) * gain[0];
+            let modelG = (texture[a + 1] * wa + texture[b + 1] * wb + texture[c + 1] * wc + texture[d + 1] * wd) * gain[1];
+            let modelB = (texture[a + 2] * wa + texture[b + 2] * wb + texture[c + 2] * wc + texture[d + 2] * wd) * gain[2];
+            if (skinSamples.length) {
+              let localSkin = skinColumns.get(column);
+              if (!localSkin) {
+                const weights = skinSamples.map(s => 1 / (0.025 + (s.u - column / brow.length) ** 2));
+                const total = weights.reduce((a, b) => a + b, 0);
+                localSkin = [0, 1, 2].map(c => skinSamples.reduce((sum, s, i) => sum + s.color[c] * weights[i], 0) / total);
+                skinColumns.set(column, localSkin);
+              }
+              const constrain = (value: number, c: number) => clamp(value, localSkin[c] - 18 * gain[c], localSkin[c] + 18 * gain[c]);
+              modelR = constrain(modelR, 0); modelG = constrain(modelG, 1); modelB = constrain(modelB, 2);
+            }
             const cameraLum = luminance(camera.data[at], camera.data[at + 1], camera.data[at + 2]);
             const skinLum = luminance(modelR, modelG, modelB);
             // Compare every color channel: repaired skin can have the same

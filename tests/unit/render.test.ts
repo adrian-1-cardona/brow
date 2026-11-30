@@ -48,6 +48,12 @@ const patch: VerifiedPatch = {
   verified: true,
 };
 describe("obstruction checks", () => {
+  it("does not treat a cropped forehead reference as an obstruction", () => {
+    const image = imageFixture();
+    const move = (p: { x: number; y: number }) => ({ x: p.x, y: p.y - 30 });
+    const close = { ...brow, origin: move(brow.origin), sourcePolygon: brow.sourcePolygon.map(move), polygon: brow.polygon.map(move) };
+    expect(browsObstructed(image, [close])).toBe(false);
+  });
   it("uses natural brow measurements independently of the selected shape or calibration", () => {
     const natural = { origin: brow.origin, axis: brow.axis, normal: brow.normal, length: brow.length };
     const first = { ...brow, observed: natural };
@@ -60,6 +66,12 @@ describe("obstruction checks", () => {
       image.data.set([20, 18, 15, 255], (y * 160 + x) * 4);
     expect(browsObstructed(image, [first])).toBe(true);
     expect(browsObstructed(image, [adjusted])).toBe(true);
+  });
+  it("does not mistake the warm inner-brow shadow for a dark tool", () => {
+    const image = imageFixture();
+    for (let y = 69; y < 90; y++) for (let x = 0; x < 20; x++)
+      image.data.set([110, 62, 41, 255], (y * 160 + x) * 4);
+    expect(browsObstructed(image, [brow])).toBe(false);
   });
   it("detects a dark obstruction beneath the brow without changing the frame", () => {
     const image = imageFixture();

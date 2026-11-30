@@ -23,6 +23,30 @@ function patch(): RepairPatch {
 }
 
 describe("live neural skin composite", () => {
+  it("preserves a moving green threader and its edge while clearing surrounding stray hairs", () => {
+    for (const x of [57, 62, 67]) {
+      const image = pixels(true);
+      for (let y = 57; y <= 66; y++) image.data.set([25, 175, 65, 255], (y * image.width + x) * 4);
+      image.data.set([90, 130, 85, 255], (62 * image.width + x + 1) * 4);
+      const before = new Uint8ClampedArray(image.data);
+      expect(applyLiveRepair(image, [brow], patch())).toBeGreaterThan(0);
+      for (let y = 57; y <= 66; y++) {
+        const at = (y * image.width + x) * 4;
+        expect(image.data.slice(at, at + 4)).toEqual(before.slice(at, at + 4));
+      }
+      const edge = (62 * image.width + x + 1) * 4;
+      expect(image.data.slice(edge, edge + 4)).toEqual(before.slice(edge, edge + 4));
+    }
+  });
+  it("limits invented model colors to current nearby skin instead of painting a foreign background", () => {
+    const image = pixels(true), repaired = patch();
+    repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+    for (let y = 55; y < 72; y++) for (let x = 45; x < 80; x++)
+      repaired.pixels.data.set([40, 230, 240, 255], (y * image.width + x) * 4);
+    expect(applyLiveRepair(image, [brow], repaired)).toBeGreaterThan(0);
+    const at = (62 * image.width + 60) * 4;
+    for (let c = 0; c < 3; c++) expect(Math.abs(image.data[at + c] - [180, 140, 110][c])).toBeLessThanOrEqual(18);
+  });
   it("reaches the lower hair fringe beyond the estimated landmark band while preserving eyelids", () => {
     const image = pixels(), withEye = { ...brow,
       eyePolygon: [{ x: 45, y: 80 }, { x: 80, y: 80 }, { x: 80, y: 95 }, { x: 45, y: 95 }] };

@@ -5,6 +5,7 @@ import {
   EYE_CONTOURS,
   sourceToDisplay,
   fromBrowLocal,
+  toBrowLocal,
   polygonDistance,
   isProtected,
 } from "../../src/lib/geometry";
@@ -26,6 +27,7 @@ async function streamFixture(page: Page, face?: string, size = { width: 640, hei
         fixtureBrightness: number;
         fixtureZoom: number;
         fixtureTurn: number;
+        fixtureTool: Point | null;
       };
       state.fixtureTracks = [];
       state.fixtureWorkerErrors = [];
@@ -37,6 +39,7 @@ async function streamFixture(page: Page, face?: string, size = { width: 640, hei
       state.fixtureBrightness = 1;
       state.fixtureZoom = 1;
       state.fixtureTurn = 0;
+      state.fixtureTool = null;
       const NativeWorker = window.Worker;
       window.Worker = class extends NativeWorker {
         constructor(url: string | URL, options?: WorkerOptions) {
@@ -100,6 +103,10 @@ async function streamFixture(page: Page, face?: string, size = { width: 640, hei
                 3,
                 5,
               );
+            }
+            if (state.fixtureTool) {
+              ctx.fillStyle = "#19af41";
+              ctx.fillRect(state.fixtureTool.x - 2, state.fixtureTool.y - 6, 5, 13);
             }
             if (state.fixtureDark) {
               ctx.fillStyle = "black";
@@ -860,8 +867,8 @@ test("keeps the Hunter guide during gradual real-model close-up zoom", async ({ 
 });
 
 
-test("keeps guides visible when the preview's forward-facing gate rejects the pose", async ({ page }) => {
-  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for guide pose gating.");
+test("keeps automatic trim active for a tracked turned pose", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for turned-pose preview.");
   await streamFixture(page, "data:image/png;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
   await page.goto("/");
   await page.getByRole("button", { name: "Enable camera" }).click();
@@ -869,7 +876,7 @@ test("keeps guides visible when the preview's forward-facing gate rejects the po
   await page.getByRole("button", { name: /Hunter/ }).click();
   await page.evaluate(() => { (window as unknown as { fixtureTurn: number }).fixtureTurn = 0.35; });
   await page.getByRole("button", { name: "View proposed result" }).click();
-  await expect(page.getByText("Guide active · face forward for finished preview", { exact: true })).toBeVisible();
+  await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
   await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
   await expect(page.locator(".tracking-hint")).not.toBeVisible();
   await page.getByRole("button", { name: "Stop camera" }).click();
@@ -888,5 +895,45 @@ test("preserves a full HD camera frame on every viewport while tracking brows", 
   }
   await page.getByRole("button", { name: /Hunter/ }).click();
   await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).click();
+});
+
+
+test("removes an outside-guide stray through turns and close-up zoom beside a green tool", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for combined trim and zoom verification.");
+  await streamFixture(page, "data:image/png;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Hunter/ }).click();
+  const face = await page.evaluate(() => (window as unknown as { fixtureFace: Point[] }).fixtureFace);
+  const brow = makeBrows(face, "straight", defaultCalibration(), 640, 480).find(b => b.side === "right")!;
+  const lower = Math.min(...brow.polygon.map(p => toBrowLocal(p, brow)).filter(p => Math.abs(p.x - 0.45) < 0.07).map(p => p.y));
+  const mark = fromBrowLocal({ x: 0.45, y: lower - 0.07 }, brow);
+  expect(polygonDistance(mark, brow.polygon)).toBeGreaterThan(5);
+  expect(polygonDistance(mark, brow.eyePolygon!)).toBeGreaterThan(3);
+  await page.getByRole("button", { name: "View proposed result" }).click();
+  for (const zoom of [1, 1.2, 1.4, 1.6, 1.8]) {
+    const shift = Math.max(0, zoom - 1.4) * 160;
+    const point = { x: Math.round(320 + (mark.x - 320) * zoom + shift), y: Math.round(240 + (mark.y - 240) * zoom) };
+    await page.evaluate(({zoom, shift, point}) => {
+      const state = window as unknown as { fixtureZoom: number; fixtureShift: number; fixtureStray: Point; fixtureTurn: number; fixtureTool: Point };
+      state.fixtureZoom = zoom; state.fixtureShift = shift; state.fixtureStray = point;
+      // Exercise the old pose gate independently of image scale. This is a
+      // landmark regression, not a substitute for a real sideways recording.
+      state.fixtureTurn = zoom < 1.4 ? 0.25 : -0.25;
+      state.fixtureTool = { x: point.x + 18, y: point.y };
+    }, { zoom, shift, point });
+    await expect.poll(() => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement, point) => {
+      const original = document.querySelector<HTMLCanvasElement>('[data-testid="original-canvas"]')!;
+      const a = original.getContext("2d")!.getImageData(point.x, point.y, 1, 1).data;
+      const b = canvas.getContext("2d")!.getImageData(point.x, point.y, 1, 1).data;
+      return a[0] < 40 && b[0] - a[0] > 35;
+    }, point), { timeout: 10000 }).toBe(true);
+    await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
+    const tool = await page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement, point) =>
+      Array.from(canvas.getContext("2d")!.getImageData(point.x + 18, point.y, 1, 1).data), point);
+    expect(tool).toEqual([25, 175, 65, 255]);
+  }
   await page.getByRole("button", { name: "Stop camera" }).click();
 });

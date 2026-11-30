@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   displayToSource,
   inBrowRegion,
-  isFrontFacing,
   isProtected,
   LandmarkSmoother,
   makeBrows,
@@ -311,7 +310,6 @@ export function useBrowCamera(options: CameraOptions) {
           ready && face.length > 0 && now - faceTime < 280 && goodFrames >= 4;
         // Cheeks/nose keep the red guide when an eye is shut or a finger
         // pulls the brow down during close-up plucking.
-        const frontFacing = fresh && isFrontFacing(face);
         const safe = fresh && light >= 42;
         if (safe) {
           context.drawImage(trackedFrame, 0, 0);
@@ -338,8 +336,8 @@ export function useBrowCamera(options: CameraOptions) {
         originalCtx.drawImage(frame, 0, 0);
         proposedCtx.drawImage(frame, 0, 0);
         let changed = 0;
-        let livePreviewStatus: PreviewStatus = frontFacing ? "waiting" : "angle";
-        if (safe && frontFacing && settings.preview && brows.length > 0) {
+        let livePreviewStatus: PreviewStatus = "waiting";
+        if (safe && settings.preview && brows.length > 0) {
           const image = context.getImageData(0, 0, frame.width, frame.height);
           const preview = livePreview.render(image, brows, now, guideKey);
           changed = preview.changed;
