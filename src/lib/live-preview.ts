@@ -9,7 +9,9 @@ function browBand(brow: Brow, above: number, head: number, tail: number): Point[
   return brow.sourcePolygon.map((p, index) => {
     const local = toBrowLocal(p, brow);
     local.x += index === 0 || index === 9 ? -head : index === 4 || index === 5 ? tail : 0;
-    local.y += index < 5 ? above : -0.02;
+    // Lower landmark estimates can sit well inside dense brow hair. Include
+    // the full lower fringe; the separately tracked eyelid clips the repair.
+    local.y += index < 5 ? above : -0.12;
     return fromBrowLocal(local, brow);
   });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EYE_INDICES,
+  EYE_CONTOURS,
   BROW_INDICES,
   coverTransform,
   displayToSource,
@@ -36,6 +37,50 @@ function faceFixture(): Point[] {
   return face;
 }
 describe("face-relative eyebrow geometry", () => {
+  it("protects the actual eyelids without classifying the lower brow fringe as an eye", () => {
+    const face = faceFixture();
+    for (const side of ["left", "right"] as const) {
+      const [inner, outer] = EYE_INDICES[side].map(id => face[id]);
+      EYE_CONTOURS[side].forEach((id, i) => {
+        const t = i <= 8 ? i / 8 : (16 - i) / 8;
+        face[id] = { x: inner.x + (outer.x - inner.x) * t,
+          y: inner.y + (outer.y - inner.y) * t + (i <= 8 ? -1 : 1) * Math.sin(t * Math.PI) * 0.025 };
+      });
+    }
+    const result = makeBrows(face, "soft-arch", defaultCalibration(), 800, 600);
+    for (const brow of result) {
+      expect(brow.eyePolygon).toHaveLength(16);
+      for (const id of EYE_CONTOURS[brow.side])
+        expect(pointInPolygon({ x: face[id].x * 800, y: face[id].y * 600 }, brow.eyePolygon!)).toBe(true);
+      const [a, b] = EYE_INDICES[brow.side].map(id => face[id]);
+      const fringe = { x: (a.x + b.x) * 400, y: (a.y + b.y) * 300 - 33 };
+      expect(pointInPolygon(fringe, brow.eyePolygon!)).toBe(false);
+    }
+  });
+  it("keeps a protected band around a closed eyelid", () => {
+    const face = faceFixture();
+    for (const side of ["left", "right"] as const) {
+      const [a, b] = EYE_INDICES[side].map(id => face[id]);
+      EYE_CONTOURS[side].forEach((id, i) => {
+        const t = i <= 8 ? i / 8 : (16 - i) / 8;
+        face[id] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      });
+    }
+    for (const brow of makeBrows(face, "soft-arch", defaultCalibration(), 800, 600)) {
+      const [a, b] = EYE_INDICES[brow.side].map(id => face[id]);
+      const center = { x: (a.x + b.x) * 400, y: (a.y + b.y) * 300 };
+      expect(pointInPolygon(center, brow.eyePolygon!)).toBe(true);
+      expect(pointInPolygon({ x: center.x, y: center.y - 5 }, brow.eyePolygon!)).toBe(true);
+    }
+  });
+  it("retains eye protection when an occluded eye's corner span collapses", () => {
+    const face = faceFixture();
+    face[362] = { ...face[263] };
+    const brow = makeBrows(face, "soft-arch", defaultCalibration(), 800, 600)[0];
+    const center = { x: face[263].x * 800, y: face[263].y * 600 };
+    expect(pointInPolygon(center, brow.eyePolygon!)).toBe(true);
+    expect(pointInPolygon({ x: center.x - 10, y: center.y + 5 }, brow.eyePolygon!)).toBe(true);
+  });
   it("returns no guidelines until a style is explicitly selected", () =>
     expect(
       makeBrows(faceFixture(), null, defaultCalibration(), 800, 600),

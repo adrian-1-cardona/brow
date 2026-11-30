@@ -23,6 +23,19 @@ function patch(): RepairPatch {
 }
 
 describe("live neural skin composite", () => {
+  it("reaches the lower hair fringe beyond the estimated landmark band while preserving eyelids", () => {
+    const image = pixels(), withEye = { ...brow,
+      eyePolygon: [{ x: 45, y: 80 }, { x: 80, y: 80 }, { x: 80, y: 95 }, { x: 45, y: 95 }] };
+    for (let y = 72; y <= 88; y++) for (let x = 55; x <= 65; x++)
+      image.data.set([25, 20, 15, 255], (y * image.width + x) * 4);
+    const before = new Uint8ClampedArray(image.data);
+    applyLiveRepair(image, [withEye], patch());
+    expect(Array.from(image.data.slice((76 * image.width + 60) * 4, (76 * image.width + 60) * 4 + 3))).toEqual([180, 140, 110]);
+    for (let y = 80; y <= 95; y++) for (let x = 45; x <= 80; x++) {
+      const at = (y * image.width + x) * 4;
+      expect(image.data.slice(at, at + 4)).toEqual(before.slice(at, at + 4));
+    }
+  });
   it("replaces the full stray band while preserving every protected and non-brow pixel", () => {
     const image = pixels(true), before = new Uint8ClampedArray(image.data);
     expect(applyLiveRepair(image, [brow], patch())).toBeGreaterThan(70);

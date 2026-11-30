@@ -15,6 +15,23 @@ MODEL_URL = "https://github.com/enesmsahin/simple-lama-inpainting/releases/downl
 MODEL_SHA256 = "7ba7aa7ac37a4d41fdbbeba3a2af7ead18058552997e3a3cd1a3b2210c9e6b4c"
 
 
+def clean_skin_texture(prediction, mask):
+    """Remove narrow dark structures hallucinated in the replacement skin."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    image = Image.fromarray(prediction)
+    size = max(3, min(25, (round(image.width * 0.035) // 2) * 2 + 1))
+    closed = np.asarray(image.filter(ImageFilter.MaxFilter(size)).filter(ImageFilter.MinFilter(size)), dtype=np.float32)
+    source = prediction.astype(np.float32)
+    difference = closed - source
+    darkness = difference @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    # Retain fine skin variation; only stronger dark ridges are replaced.
+    alpha = np.clip((darkness - 6) / 14, 0, 1)
+    alpha = (alpha * alpha * (3 - 2 * alpha) * (mask > 0.5))[..., None]
+    return np.rint(source + difference * alpha).clip(0, 255).astype(np.uint8)
+
+
 def ensure_model(path):
     path = Path(path)
     def digest(file):
@@ -104,6 +121,7 @@ def main():
                 with torch.inference_mode():
                     prediction = model(image_tensor, mask_tensor)[0].permute(1, 2, 0).numpy()
                 prediction = (prediction * 255).clip(0, 255).astype(np.uint8)
+                prediction = clean_skin_texture(prediction, masked)
                 output = io.BytesIO()
                 Image.fromarray(prediction).save(output, format="PNG")
                 self.reply(200, output.getvalue(), "image/png")

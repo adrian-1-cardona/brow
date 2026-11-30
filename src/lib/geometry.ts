@@ -15,6 +15,12 @@ export const distance = (a: Point, b: Point) =>
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const EYE_INDICES = { left: [362, 263], right: [133, 33] } as const;
+// Ordered upper lid (inner to outer), then lower lid back to the inner end.
+// These are the eye connections exported by the vendored face landmarker.
+export const EYE_CONTOURS = {
+  left: [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382],
+  right: [133, 173, 157, 158, 159, 160, 161, 246, 33, 7, 163, 144, 145, 153, 154, 155],
+} as const;
 export const BROW_INDICES = {
   left: { upper: [336, 296, 334, 293, 300], lower: [285, 295, 282, 283, 276] },
   right: { upper: [107, 66, 105, 63, 70], lower: [55, 65, 52, 53, 46] },
@@ -146,6 +152,31 @@ function makeBrow(
     polygon: [],
     eyePolygon: (() => {
       const [a, b] = EYE_INDICES[side].map(pixel);
+      const span = distance(a, b);
+      if (span > 1) {
+        const axis = { x: (b.x - a.x) / span, y: (b.y - a.y) / span };
+        const normal = { x: -axis.y, y: axis.x };
+        if (normal.y > 0) { normal.x *= -1; normal.y *= -1; }
+        const contour = EYE_CONTOURS[side].map(id => landmarks[id] ? pixel(id) : { x: NaN, y: NaN });
+        const local = contour.map(p => ({
+          x: (p.x - a.x) * axis.x + (p.y - a.y) * axis.y,
+          y: (p.x - a.x) * normal.x + (p.y - a.y) * normal.y,
+        }));
+        if (local.every(p => Number.isFinite(p.x + p.y) && p.x >= -span * 0.1 &&
+          p.x <= span * 1.1 && Math.abs(p.y) <= span * 0.5)) {
+          const padding = Math.max(2.5, span * 0.06);
+          return contour.map((p, i) => ({
+            x: p.x + axis.x * (2 * local[i].x / span - 1) * padding + normal.x * (i < 9 ? padding : -padding),
+            y: p.y + axis.y * (2 * local[i].x / span - 1) * padding + normal.y * (i < 9 ? padding : -padding),
+          }));
+        }
+      }
+      // Missing or implausible eyelid points retain conservative protection.
+      if (span <= 1) {
+        const radius = Math.max(width * 0.025, observedLength * 0.3);
+        return [{ x: a.x - radius, y: a.y - radius }, { x: a.x + radius, y: a.y - radius },
+          { x: a.x + radius, y: a.y + radius }, { x: a.x - radius, y: a.y + radius }];
+      }
       const radius = distance(a, b) * 0.30;
       return [
         { x: a.x + observedNormal.x * radius, y: a.y + observedNormal.y * radius },

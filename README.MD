@@ -93,6 +93,8 @@ Repair speed depends on the computer. The local test machine refreshes a small r
 
 Each displayed frame measures per-channel camera exposure against skin samples captured with the repair, before modifying either brow. Large dimming, brightening and white balance changes update the existing repair immediately. Removal strength uses the captured exposure so faint stray hairs do not return as the scene darkens. If a brow's lighting samples are missing, black or clipped, its repair pauses and the current camera pixels remain; red guides still follow normal face tracking.
 
+The repair band extends below the lower brow landmarks to include dense lower fringes. Eye protection follows the tracked upper and lower eyelids with padding, including closed lids; unavailable or implausible lid points use conservative protection. A masked skin-texture cleanup removes narrow dark structures the inpainting model can generate, without changing unmasked eye pixels or the camera hairs inside the selected guide.
+
 The backend route only forwards same-origin requests on loopback hosts to the launcher-configured loopback service. Requests are size-limited, authenticated between the two local processes, processed one at a time, and returned with `Cache-Control: no-store`. The model download is verified against its pinned SHA-256. Public/remote deployments keep the face guide but do not forward camera frames for this local-only finished preview. Running `npm run start` alone does not start the Python repair service.
 
 

@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   makeBrows,
+  EYE_CONTOURS,
   sourceToDisplay,
   fromBrowLocal,
   polygonDistance,
@@ -370,21 +371,19 @@ test("automatically trims an additional camera frame while preserving both prote
       face: (window as unknown as { fixtureFace: Point[] }).fixtureFace };
   });
   const brows = makeBrows(result.face, "soft-arch", defaultCalibration(), result.width, result.height);
-  const eyes = [[362, 263], [133, 33]].map(ids => {
-    const points = ids.map(id => result.face[id]);
-    return {
-      left: Math.min(...points.map(p => p.x)) * result.width,
-      right: Math.max(...points.map(p => p.x)) * result.width,
-      top: (Math.min(...points.map(p => p.y)) - 0.025) * result.height,
-      bottom: (Math.max(...points.map(p => p.y)) + 0.035) * result.height,
-    };
-  });
+  // Check the visible eyelids plus a small buffer independently of the
+  // renderer's larger protection polygon. A corner rectangle includes brow
+  // fringe above the lids and used to classify that necessary trim as an edit
+  // to an eye.
+  const eyes = Object.values(EYE_CONTOURS).map(ids => ids.map(id => ({
+    x: result.face[id].x * result.width, y: result.face[id].y * result.height,
+  })));
   expect(result.changes.length).toBeGreaterThan(20);
   expect(result.protectedSamples).toBeGreaterThan(200);
   expect(result.protectedChanges).toBe(0);
   for (const point of result.changes) {
     expect(brows.some(brow => polygonDistance(point, previewPolygon(brow)) < 2)).toBe(true);
-    expect(eyes.some(eye => point.x >= eye.left && point.x <= eye.right && point.y >= eye.top && point.y <= eye.bottom)).toBe(false);
+    expect(eyes.some(eye => polygonDistance(point, eye) <= 2)).toBe(false);
   }
   await page.screenshot({ path: `/tmp/brow-studio-camera-regression-${test.info().project.name}.png`, fullPage: true });
   await page.getByRole("button", { name: "Stop camera" }).click();
