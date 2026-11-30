@@ -48,6 +48,19 @@ const patch: VerifiedPatch = {
   verified: true,
 };
 describe("obstruction checks", () => {
+  it("uses natural brow measurements independently of the selected shape or calibration", () => {
+    const natural = { origin: brow.origin, axis: brow.axis, normal: brow.normal, length: brow.length };
+    const first = { ...brow, observed: natural };
+    const adjusted = { ...first, origin: { x: 85, y: 35 }, length: 50,
+      axis: { x: 0.96, y: 0.28 }, normal: { x: 0.28, y: -0.96 } };
+    const image = imageFixture();
+    expect(browsObstructed(image, [first])).toBe(false);
+    expect(browsObstructed(image, [adjusted])).toBe(false);
+    for (let y = 69; y < 90; y++) for (let x = 0; x < 20; x++)
+      image.data.set([20, 18, 15, 255], (y * 160 + x) * 4);
+    expect(browsObstructed(image, [first])).toBe(true);
+    expect(browsObstructed(image, [adjusted])).toBe(true);
+  });
   it("detects a dark obstruction beneath the brow without changing the frame", () => {
     const image = imageFixture();
     for (let y = 69; y < 90; y++)

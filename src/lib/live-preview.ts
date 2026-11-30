@@ -207,8 +207,8 @@ type CameraPixels = Pick<ImageData, "width" | "height" | "data">;
 
 // Keep only fine, two-sided ridges near the outline. A dense dark band has a
 // dark neighbor on one side and therefore cannot masquerade as a hair tip.
-function strandStrength(image: CameraPixels, x: number, y: number, cameraLum: number, skinLum: number): number {
-  if (Math.abs(skinLum - cameraLum) < 18 || x < 2 || y < 2 || x >= image.width - 2 || y >= image.height - 2) return 0;
+function strandStrength(image: CameraPixels, x: number, y: number, cameraLum: number, skinLum: number, exposure: number): number {
+  if (Math.abs(skinLum - cameraLum) < 18 * exposure || x < 2 || y < 2 || x >= image.width - 2 || y >= image.height - 2) return 0;
   let ridge = 0;
   const dark = cameraLum < skinLum;
   for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]])
@@ -219,7 +219,7 @@ function strandStrength(image: CameraPixels, x: number, y: number, cameraLum: nu
       const second = luminance(image.data[b], image.data[b + 1], image.data[b + 2]);
       ridge = Math.max(ridge, dark ? Math.min(first, second) - cameraLum : cameraLum - Math.max(first, second));
     }
-  return clamp((ridge - 6) / 20, 0, 1);
+  return clamp((ridge / exposure - 6) / 20, 0, 1);
 }
 
 // Borrow only fine skin detail, never a neighboring patch's color or shadow.
@@ -314,7 +314,9 @@ export function applyLiveRepair(image: ImageData, brows: Brow[], patch: RepairPa
               Math.abs(modelG - camera.data[at + 1]) / gain[1], Math.abs(modelB - camera.data[at + 2]) / gain[2]);
             const removal = smoothstep((difference - 4) / 10);
             if (removal < 0.01) continue;
-            const strand = distance < tipWidth ? strandStrength(camera, x, y, cameraLum, skinLum) : 0;
+            const capturedSkinLum = luminance(modelR / gain[0], modelG / gain[1], modelB / gain[2]);
+            const tipExposure = capturedSkinLum > 1 ? skinLum / capturedSkinLum : 1;
+            const strand = distance < tipWidth ? strandStrength(camera, x, y, cameraLum, skinLum, tipExposure) : 0;
             const keepTip = strand * Math.pow(clamp(1 - distance / tipWidth, 0, 1), 2) * 0.8;
             const alpha = cover * removal * (1 - keepTip);
             if (alpha < 0.01) continue;

@@ -1,57 +1,61 @@
-import type { BrowSide, BrowStyle } from "./types";
+import type { Brow, BrowSide, BrowStyle, Point } from "./types";
 
-type BrowProfile = {
+export type BrowProfile = {
   offset: [number, number];
   length: number;
   contour: [number, number][];
 };
 
-// these proportions follow your two reference photos.
+// Fit a parallel-sided body through the observed hair band, with a rounded
+// head and the person's own tapered tail. No photographed arch is imposed.
+export function fitStraightBrow(upper: Point[], lower: Point[], basis: Pick<Brow, "origin" | "axis" | "normal" | "length">, faceAxis?: Point): BrowProfile {
+  const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
+  const local = (p: Point) => {
+    const x = p.x - basis.origin.x, y = p.y - basis.origin.y;
+    return { x: (x * basis.axis.x + y * basis.axis.y) / basis.length,
+      y: (x * basis.normal.x + y * basis.normal.y) / basis.length };
+  };
+  const stations = upper.map((p, i) => {
+    const top = local(p), bottom = local(lower[i]);
+    return { x: (top.x + bottom.x) / 2, y: (top.y + bottom.y) / 2, top: top.y, bottom: bottom.y };
+  });
+  const body = stations.slice(0, 4);
+  const meanX = body.reduce((sum, p) => sum + p.x, 0) / body.length;
+  const meanY = body.reduce((sum, p) => sum + p.y, 0) / body.length;
+  const variance = body.reduce((sum, p) => sum + (p.x - meanX) ** 2, 0);
+  const along = faceAxis ? faceAxis.x * basis.axis.x + faceAxis.y * basis.axis.y : 0;
+  const across = faceAxis ? faceAxis.x * basis.normal.x + faceAxis.y * basis.normal.y : 0;
+  // Straight follows face roll rather than the downward angle of each tail.
+  const slope = Math.abs(along) > 0.3 ? across / along
+    : variance > 1e-6 ? 0.25 * body.reduce((sum, p) => sum + (p.x - meanX) * (p.y - meanY), 0) / variance : 0;
+  const floor = Math.max(...body.map(p => p.bottom - 0.10 - slope * p.x));
+  const ceiling = Math.min(...body.map(p => p.top + 0.07 - slope * p.x));
+  const thicknesses = body.map(p => Math.abs(p.top - p.bottom)).sort((a, b) => a - b);
+  const measured = (thicknesses[1] + thicknesses[2]) / 2;
+  const thickness = Math.max(0.06, Math.min(clamp(measured * 1.05 + 0.025, 0.07, 0.22), (ceiling - floor) * 0.92));
+  const intercept = ceiling - floor >= thickness
+    ? clamp(meanY - slope * meanX, floor + thickness / 2, ceiling - thickness / 2)
+    : (floor + ceiling) / 2;
+  const knots = [-0.025, 0.015, 0.13, 0.34, 0.55, 0.72, 0.90, 1.025];
+  const widths = [0.16, 0.42, 0.50, 0.50, 0.50, 0.50, 0.24, 0.015];
+  const edge = (sign: number): [number, number][] => knots.map((u, i) => {
+    const t = clamp((u - 0.72) / 0.305, 0, 1), tail = t * t * (3 - 2 * t);
+    const center = (slope * u + intercept) * (1 - tail) + stations[4].y * tail;
+    return [(u + 0.03) / 1.06, (center - intercept + sign * thickness * widths[i]) / 1.06];
+  });
+  return { offset: [-0.03, intercept], length: 1.06, contour: [...edge(-1), ...edge(1).reverse()] };
+}
+
+// A flat illustration for the Straight button; live contours are fitted above.
+const straightIllustration = fitStraightBrow(
+  [0, 0.25, 0.5, 0.75, 1].map(x => ({ x, y: -0.08 })),
+  [0, 0.25, 0.5, 0.75, 1].map(x => ({ x, y: 0.08 })),
+  { origin: { x: 0, y: 0 }, axis: { x: 1, y: 0 }, normal: { x: 0, y: -1 }, length: 1 },
+);
+
+// Soft Arch retains the supplied photographic reference proportions.
 export const BROW_PROFILES = {
-  straight: {
-    left: {
-      offset: [-0.0768, -0.0244],
-      length: 1.1425,
-      contour: [
-        [-0.0023, -0.0906],
-        [0.1378, -0.0368],
-        [0.3188, 0.0094],
-        [0.5083, 0.0181],
-        [0.7181, 0.0368],
-        [0.8873, 0.0354],
-        [1, 0.0099],
-        [0.988, 0.0635],
-        [0.8716, 0.1557],
-        [0.7113, 0.193],
-        [0.5194, 0.1951],
-        [0.3126, 0.1883],
-        [0.1213, 0.1623],
-        [-0.0043, 0.0948],
-        [-0.028, -0.0007],
-      ],
-    },
-    right: {
-      offset: [-0.05, -0.0251],
-      length: 1.1734,
-      contour: [
-        [-0.015, 0.0749],
-        [0.0881, 0.1139],
-        [0.282, 0.1719],
-        [0.4792, 0.2033],
-        [0.6707, 0.2299],
-        [0.8354, 0.1851],
-        [0.951, 0.1179],
-        [1, 0.0087],
-        [0.926, 0.0042],
-        [0.7918, 0.0361],
-        [0.5811, 0.0321],
-        [0.3679, -0.0034],
-        [0.1704, -0.04],
-        [0.015, -0.0749],
-        [-0.0243, -0.0401],
-      ],
-    },
-  },
+  straight: { left: straightIllustration, right: straightIllustration },
   "soft-arch": {
     left: {
       offset: [-0.0761, -0.0421],

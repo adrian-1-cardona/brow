@@ -17,6 +17,7 @@ import {
 } from "../../src/lib/geometry";
 import { defaultCalibration, type Point } from "../../src/lib/types";
 import { BrowGuideTracker } from "../../src/lib/brow-guide";
+import { rowSpans } from "../../src/lib/render";
 
 function faceFixture(): Point[] {
   const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }));
@@ -261,7 +262,7 @@ describe("face-relative eyebrow geometry", () => {
       bounds: { left: [393, 579, 477, 543], right: [132, 326, 428, 506] },
     },
   ])(
-    "matches the full eyebrow bounds in the $style reference",
+    "keeps the selected $style shape aligned to the supplied brow landmarks",
     ({ style, width, brows: observed, bounds }) => {
       const face = faceFixture();
       for (const side of ["left", "right"] as const)
@@ -282,9 +283,16 @@ describe("face-relative eyebrow geometry", () => {
           Math.min(...y),
           Math.max(...y),
         ];
-        actual.forEach((value, i) =>
-          expect(Math.abs(value - bounds[brow.side][i])).toBeLessThan(2),
-        );
+        if (style === "soft-arch") {
+          actual.forEach((value, i) => expect(Math.abs(value - bounds[brow.side][i])).toBeLessThan(2));
+        } else {
+          // Straight now fits the detected brow instead of reproducing the
+          // old photographed arch. It must still cover that person's length.
+          const ids = BROW_INDICES[brow.side];
+          const observedX = [...ids.upper, ...ids.lower].map(id => face[id].x * width);
+          expect(Math.abs(actual[0] - Math.min(...observedX))).toBeLessThan(15);
+          expect(Math.abs(actual[1] - Math.max(...observedX))).toBeLessThan(15);
+        }
       }
     },
   );
@@ -322,6 +330,49 @@ describe("face-relative eyebrow geometry", () => {
   });
 });
 
+describe("personal straight brow fit", () => {
+  const edges = (brow: ReturnType<typeof makeBrows>[number], u: number) => rowSpans(brow.polygon.map(p => {
+    const local = toBrowLocal(p, brow); return { x: local.y, y: local.x };
+  }), u);
+  it.each([0, 0.2])("keeps both brow bodies level with the face at roll %s", roll => {
+    const face = faceFixture().map(p => {
+      const x = p.x * 800 - 400, y = p.y * 600 - 300;
+      return { x: (400 + x * Math.cos(roll) - y * Math.sin(roll)) / 800,
+        y: (300 + x * Math.sin(roll) + y * Math.cos(roll)) / 600 };
+    });
+    for (const brow of makeBrows(face, "straight", defaultCalibration(), 800, 600)) {
+      const a = fromBrowLocal({ x: 0.25, y: edges(brow, 0.25)[0] }, brow);
+      const b = fromBrowLocal({ x: 0.60, y: edges(brow, 0.60)[0] }, brow);
+      expect(Math.abs((b.x - a.x) * Math.sin(roll) - (b.y - a.y) * Math.cos(roll))).toBeLessThan(1);
+    }
+  });
+  it("keeps both edges of the main body straight while tapering the natural tail", () => {
+    for (const brow of makeBrows(faceFixture(), "straight", defaultCalibration(), 800, 600)) {
+      const us = [0.22, 0.30, 0.40, 0.50, 0.60];
+      for (const side of [0, 1]) {
+        const first = edges(brow, us[0])[side], last = edges(brow, us[us.length - 1])[side];
+        for (const u of us) {
+          const line = first + (last - first) * (u - us[0]) / (us[us.length - 1] - us[0]);
+          expect(Math.abs(edges(brow, u)[side] - line) * brow.length).toBeLessThan(0.75);
+        }
+      }
+      const body = edges(brow, 0.5), tail = edges(brow, 0.93);
+      expect(tail[1] - tail[0]).toBeLessThan((body[1] - body[0]) * 0.5);
+    }
+  });
+  it("fits natural thickness independently for each brow", () => {
+    const face = faceFixture(), before = makeBrows(face, "straight", defaultCalibration(), 800, 600);
+    BROW_INDICES.left.upper.forEach((id, i) => {
+      face[id].y -= 0.012;
+      face[BROW_INDICES.left.lower[i]].y += 0.012;
+    });
+    const after = makeBrows(face, "straight", defaultCalibration(), 800, 600);
+    const thickness = (b: typeof before[number]) => { const e = edges(b, 0.5); return (e[1] - e[0]) * b.length; };
+    expect(thickness(after[0])).toBeGreaterThan(thickness(before[0]) + 4);
+    expect(after[1]).toEqual(before[1]);
+  });
+});
+
 describe("collision detection", () => {
   const polygon = [
     { x: 0, y: 0 },
@@ -345,7 +396,12 @@ describe("collision detection", () => {
       800,
       600,
     )[0];
-    const p = fromBrowLocal({ x: 0.4, y: 0.1 }, brow);
+    const a = brow.polygon[8], b = brow.polygon[9], span = Math.hypot(b.x - a.x, b.y - a.y);
+    const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    let p = { x: middle.x - (b.y - a.y) / span * 2, y: middle.y + (b.x - a.x) / span * 2 };
+    if (pointInPolygon(p, brow.polygon))
+      p = { x: middle.x + (b.y - a.y) / span * 2, y: middle.y - (b.x - a.x) / span * 2 };
+    expect(isProtected(p, [brow])).toBe(false);
     expect(isProtected(p, [brow], 3)).toBe(true);
     expect(isProtected({ x: 0, y: 0 }, [brow], 3)).toBe(false);
   });
@@ -467,6 +523,20 @@ describe("tracking stabilization", () => {
 
 describe("brow-attached grooming guide", () => {
   const brows = (face: Point[]) => makeBrows(face, "soft-arch", defaultCalibration(), 800, 600);
+  it("moves the personal straight shape with the skin without refitting and double-counting a pull", () => {
+    const tracker = new BrowGuideTracker(), face = faceFixture();
+    const before = makeBrows(face, "straight", defaultCalibration(), 800, 600);
+    tracker.update(before, "straight");
+    const pulled = face.map(p => ({ ...p }));
+    for (const edge of [BROW_INDICES.left.upper, BROW_INDICES.left.lower])
+      for (const i of [1, 2, 3]) pulled[edge[i]].y += 20 / 600;
+    const after = tracker.update(makeBrows(pulled, "straight", defaultCalibration(), 800, 600), "straight");
+    const middle = before[0].polygon.findIndex(p => Math.abs(toBrowLocal(p, before[0]).x - 0.5) < 0.025);
+    expect(middle).toBeGreaterThanOrEqual(0);
+    const movement = after[0].polygon[middle].y - before[0].polygon[middle].y;
+    expect(movement).toBeGreaterThan(18);
+    expect(movement).toBeLessThan(22);
+  });
   it("follows local downward bending while keeping the other brow and camera pixels separate", () => {
     const tracker = new BrowGuideTracker(), face = faceFixture();
     const before = brows(face);
@@ -481,11 +551,17 @@ describe("brow-attached grooming guide", () => {
     const middle = before[0].polygon.findIndex(p => Math.abs(toBrowLocal(p, before[0]).x - 0.5) < 0.02);
     expect(middle).toBeGreaterThanOrEqual(0);
     expect(after[0].polygon[middle].y - before[0].polygon[middle].y).toBeGreaterThan(20);
-    expect(after[1]).toEqual(before[1]);
+    after[1].polygon.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(before[1].polygon[i].x, 8);
+      expect(p.y).toBeCloseTo(before[1].polygon[i].y, 8);
+    });
     expect(after[0].sourcePolygon).toEqual(unwarped[0].sourcePolygon);
     expect(after[0].eyePolygon).toEqual(unwarped[0].eyePolygon);
     expect(unwarped[0].polygon).toEqual(before[0].polygon);
-    expect(tracker.update(before, "soft-arch")).toEqual(before);
+    tracker.update(before, "soft-arch").forEach((b, side) => b.polygon.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(before[side].polygon[i].x, 8);
+      expect(p.y).toBeCloseTo(before[side].polygon[i].y, 8);
+    }));
   });
   it("scales and rolls the same guide when moving closer, with an eyelid closed", () => {
     const tracker = new BrowGuideTracker(), face = faceFixture();

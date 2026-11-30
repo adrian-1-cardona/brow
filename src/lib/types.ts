@@ -31,6 +31,7 @@ export type Brow = {
   axis: Point;
   normal: Point;
   length: number;
+  observed?: { origin: Point; axis: Point; normal: Point; length: number };
 };
 export type VerifiedPatch = {
   id: string;

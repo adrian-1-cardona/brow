@@ -321,7 +321,8 @@ test("runs the real vision worker, compares synchronized live frames, drags by p
   expect(errors).toEqual([]);
 });
 
-test("automatically trims an additional camera frame while preserving both protected brows and eye areas", async ({ page }) => {
+for (const [style, label] of [["straight", "Straight"], ["soft-arch", "Soft Arch"]] as const) {
+test(`automatically trims an additional camera frame in ${style} while preserving both protected brows and eye areas`, async ({ page }) => {
   test.skip(
     !process.env.BROW_TEST_PREVIEW,
     "Supply BROW_TEST_PREVIEW to replay a local camera frame without portrait-specific manual touch-ups.",
@@ -331,7 +332,7 @@ test("automatically trims an additional camera frame while preserving both prote
   await page.goto("/");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.locator(".tracking-status")).toHaveText("Face tracking active", { timeout: 45000 });
-  await page.getByRole("button", { name: /Soft Arch/ }).click();
+  await page.getByRole("button", { name: new RegExp(label) }).click();
   await page.getByRole("button", { name: "View proposed result" }).click();
   await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
   await expect(page.locator(".review-instruction")).not.toBeVisible();
@@ -340,6 +341,18 @@ test("automatically trims an additional camera frame while preserving both prote
     const after = canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
     const mirror = document.querySelector<HTMLCanvasElement>('[data-testid="original-canvas"]')!;
     const guided = mirror.getContext("2d")!.getImageData(0, 0, width, height).data;
+    const raw = document.createElement("canvas"); raw.width = width; raw.height = height;
+    const ctx = raw.getContext("2d")!;
+    ctx.drawImage(document.querySelector<HTMLVideoElement>(".camera-source")!, 0, 0, width, height);
+    const camera = ctx.getImageData(0, 0, width, height).data;
+    const ink = new Uint8Array(width * height);
+    for (let pixel = 0; pixel < ink.length; pixel++) {
+      const at = pixel * 4, alpha = (guided[at] - camera[at]) / (255 - camera[at]);
+      // A thin antialiased red line need not contain a fully opaque red pixel.
+      if (Number.isFinite(alpha) && alpha > 0.15 && alpha <= 1.01 &&
+        Math.abs(guided[at + 1] - (camera[at + 1] * (1 - alpha) + 64 * alpha)) < 3 &&
+        Math.abs(guided[at + 2] - (camera[at + 2] * (1 - alpha) + 78 * alpha)) < 3) ink[pixel] = 1;
+    }
     let protectedSamples = 0, protectedChanges = 0;
     // Read the actual red contour, including its skin deformation. Rebuilding
     // a static profile from the worker's unsmoothed landmarks checks a
@@ -347,13 +360,16 @@ test("automatically trims an additional camera frame while preserving both prote
     for (let x = 0; x < width; x++) {
       const edges: number[] = [];
       for (let y = 100; y < height; y++) {
-        const at = (y * width + x) * 4;
-        if (guided[at] === 255 && guided[at + 1] === 64 && guided[at + 2] === 78) edges.push(y);
+        if (ink[y * width + x]) edges.push(y);
       }
       if (edges.length < 2) continue;
       const top = edges[0], bottom = edges[edges.length - 1];
       if (bottom - top > height * 0.2) continue;
       for (let y = top + 3; y <= bottom - 3; y++) {
+        let nearInk = false;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+          if (x + dx >= 0 && x + dx < width && ink[(y + dy) * width + x + dx]) nearInk = true;
+        if (nearInk) continue;
         const at = (y * width + x) * 4;
         protectedSamples++;
         if ([0, 1, 2].some(c => guided[at + c] !== after[at + c])) protectedChanges++;
@@ -370,7 +386,7 @@ test("automatically trims an additional camera frame while preserving both prote
     return { changes, protectedSamples, protectedChanges, width, height,
       face: (window as unknown as { fixtureFace: Point[] }).fixtureFace };
   });
-  const brows = makeBrows(result.face, "soft-arch", defaultCalibration(), result.width, result.height);
+  const brows = makeBrows(result.face, style, defaultCalibration(), result.width, result.height);
   // Check the visible eyelids plus a small buffer independently of the
   // renderer's larger protection polygon. A corner rectangle includes brow
   // fringe above the lids and used to classify that necessary trim as an edit
@@ -381,13 +397,14 @@ test("automatically trims an additional camera frame while preserving both prote
   expect(result.changes.length).toBeGreaterThan(20);
   expect(result.protectedSamples).toBeGreaterThan(200);
   expect(result.protectedChanges).toBe(0);
-  for (const point of result.changes) {
-    expect(brows.some(brow => polygonDistance(point, previewPolygon(brow)) < 2)).toBe(true);
-    expect(eyes.some(eye => polygonDistance(point, eye) <= 2)).toBe(false);
-  }
-  await page.screenshot({ path: `/tmp/brow-studio-camera-regression-${test.info().project.name}.png`, fullPage: true });
+  const bands = brows.map(previewPolygon);
+  expect(result.changes.filter(point => !bands.some(band => polygonDistance(point, band) < 2)).slice(0, 10)).toEqual([]);
+  expect(result.changes.filter(point => eyes.some(eye => polygonDistance(point, eye) <= 2)).slice(0, 10)).toEqual([]);
+  await page.screenshot({ path: `/tmp/brow-studio-camera-regression-${style}-${test.info().project.name}.png`, fullPage: true });
   await page.getByRole("button", { name: "Stop camera" }).click();
 });
+
+}
 
 test("automatically previews real eyebrow pixels, protects the outline, supports reviewed touch-ups, and pauses on lighting loss", async ({
   page,
@@ -709,26 +726,51 @@ test("moves the repaired brow with the face between model updates and discards i
     await gate;
     try { await route.fulfill({ status: 503, body: "unavailable" }); } catch { /* Aborted by style change/stop. */ }
   });
-  const editedCenter = () => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement) => {
+  type RepairSample = { x: number; y: number; color: number[] };
+  const measure = (previous: RepairSample[] = []) => page.getByTestId("proposed-canvas").evaluate((canvas: HTMLCanvasElement, previous) => {
     const raw = document.createElement("canvas"); raw.width = canvas.width; raw.height = canvas.height;
     const ctx = raw.getContext("2d")!;
     ctx.drawImage(document.querySelector<HTMLVideoElement>(".camera-source")!, 0, 0, raw.width, raw.height);
-    const before = ctx.getImageData(0, 0, raw.width, raw.height).data;
+    const camera = ctx.getImageData(0, 0, raw.width, raw.height).data;
+    const mirror = document.querySelector<HTMLCanvasElement>('[data-testid="original-canvas"]')!;
+    const original = mirror.getContext("2d")!.getImageData(0, 0, raw.width, raw.height).data;
     const after = canvas.getContext("2d")!.getImageData(0, 0, raw.width, raw.height).data;
+    const samples: RepairSample[] = [];
     let sum = 0, count = 0;
-    for (let y = 100; y < raw.height; y++)
-      for (let x = 0; x < raw.width; x++) {
-        const at = (y * raw.width + x) * 4;
-        if (Math.abs(before[at] - after[at]) > 10) { sum += x; count++; }
+    for (let y = 100; y < raw.height; y++) for (let x = 0; x < raw.width; x++) {
+      const at = (y * raw.width + x) * 4;
+      if (original[at] > camera[at] + 20 && original[at] > original[at + 1] * 1.5 && original[at] > original[at + 2] * 1.5) {
+        sum += x; count++;
       }
-    return { x: sum / count, count };
-  });
-  const before = await editedCenter();
-  expect(before.count).toBeGreaterThan(20);
+      if (x % 2 === 0 && y % 2 === 0 && Math.abs(original[at] - after[at]) > 20)
+        samples.push({ x, y, color: [after[at], after[at + 1], after[at + 2]] });
+    }
+    let followed = 0;
+    for (const p of previous) {
+      let found = false;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const x = p.x + 18 + dx, y = p.y + dy;
+        if (x < 0 || y < 0 || x >= raw.width || y >= raw.height) continue;
+        const at = (y * raw.width + x) * 4;
+        if (Math.abs(original[at] - after[at]) > 10 &&
+          p.color.every((value, c) => Math.abs(value - after[at + c]) < 20)) found = true;
+      }
+      if (found) followed++;
+    }
+    return { guideX: sum / count,
+      samples: samples.filter((_, i) => i % Math.max(1, Math.floor(samples.length / 100)) === 0),
+      followed: previous.length ? followed / previous.length : 0 };
+  }, previous);
+  // A personalized contour can change how many pixels each brow removes.
+  // Follow the visible guide and translated repaired pixels, not a centroid
+  // whose position changes just because the two edit counts differ.
+  const before = await measure();
+  expect(before.samples.length).toBeGreaterThan(20);
   const originalX = await page.evaluate(() => (window as unknown as { fixtureFace: Point[] }).fixtureFace[33].x);
   await page.evaluate(() => { (window as unknown as { fixtureShift: number }).fixtureShift = 18; });
   await expect.poll(() => page.evaluate(() => (window as unknown as { fixtureFace: Point[] }).fixtureFace[33].x)).toBeGreaterThan(originalX + 0.015);
-  await expect.poll(async () => (await editedCenter()).x).toBeGreaterThan(before.x + 8);
+  await expect.poll(async () => Math.abs((await measure()).guideX - before.guideX - 18), { timeout: 1500 }).toBeLessThan(6);
+  await expect.poll(async () => (await measure(before.samples)).followed, { timeout: 1500 }).toBeGreaterThan(0.5);
   await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Soft Arch/ }).click();
   await expect(page.getByText("Preparing live preview…", { exact: true })).toBeVisible();

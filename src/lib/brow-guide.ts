@@ -1,4 +1,4 @@
-import { toBrowLocal } from "./geometry";
+import { fromBrowLocal, toBrowLocal } from "./geometry";
 import type { Brow, BrowSide, Point } from "./types";
 
 // Five skin stations along each brow. Head translation, zoom and roll are
@@ -27,7 +27,7 @@ function sample(points: Point[], x: number): number {
 
 export class BrowGuideTracker {
   private key = "";
-  private reference = new Map<BrowSide, Point[]>();
+  private reference = new Map<BrowSide, { stations: Point[]; contour: Point[] }>();
 
   // Reference coordinates are normalized to each brow, so temporary loss or
   // moving closer must not establish a new, shifted grooming boundary.
@@ -43,16 +43,16 @@ export class BrowGuideTracker {
         (i > 0 && p.x <= current[i - 1].x))) return brow;
       const reference = this.reference.get(brow.side);
       if (!reference) {
-        this.reference.set(brow.side, current);
+        this.reference.set(brow.side, { stations: current, contour: brow.polygon.map(p => toBrowLocal(p, brow)) });
         return brow;
       }
       return {
         ...brow,
-        polygon: brow.polygon.map(p => {
-          const local = toBrowLocal(p, brow);
+        polygon: reference.contour.map(local => {
+          const p = fromBrowLocal(local, brow);
           // Move both edges with the underlying skin while retaining the
           // selected outline's thickness. Never anchor this to the eyelid.
-          const shift = (sample(current, local.x) - sample(reference, local.x)) * brow.length;
+          const shift = (sample(current, local.x) - sample(reference.stations, local.x)) * brow.length;
           return { x: p.x + shift * brow.normal.x, y: p.y + shift * brow.normal.y };
         }),
       };

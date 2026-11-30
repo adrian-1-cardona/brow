@@ -349,11 +349,8 @@ export function useBrowCamera(options: CameraOptions) {
             changed += applyVerifiedPatches(image, brows, settings.patches);
           proposedCtx.putImageData(image, 0, 0);
         } else livePreview.reset();
-        const guideWidth = Math.max(
-          1.35,
-          frame.width / 640,
-          ...brows.map((b) => b.length * 0.018),
-        );
+        // Keep individual hairs visible when leaning close to the camera.
+        const guideWidth = Math.max(1, frame.width / 800);
         outline(originalCtx, brows, guideWidth);
         if (settings.previewOutline) outline(proposedCtx, brows, guideWidth);
         if (settings.review)

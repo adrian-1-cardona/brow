@@ -201,6 +201,20 @@ describe("live neural skin composite", () => {
     expect(image.data[(59 * image.width + 60) * 4]).toBeGreaterThan(170);
     expect(image.data[(54 * image.width + 60) * 4]).toBe(inside);
   });
+  it("preserves the same fine hair edge when lighting dims instead of hardening the cut", () => {
+    let normalTip = 0;
+    for (const exposure of [1, 0.35]) {
+      const image = pixels(), repaired = patch();
+      repaired.anchors = [{ side: "left", local: { x: 0.5, y: 0.32 }, color: [180, 140, 110] }];
+      for (let y = 48; y <= 60; y++) image.data.set([130, 90, 60, 255], (y * image.width + 60) * 4);
+      for (let at = 0; at < image.data.length; at += 4)
+        for (let c = 0; c < 3; c++) image.data[at + c] = Math.round(image.data[at + c] * exposure);
+      applyLiveRepair(image, [brow], repaired);
+      const tip = image.data[(56 * image.width + 60) * 4];
+      if (exposure === 1) normalTip = tip;
+      else expect(Math.abs(tip - normalTip * exposure)).toBeLessThanOrEqual(1);
+    }
+  });
   it("clears low-contrast dark residue instead of leaving a partially faded grey band", () => {
     const image = pixels();
     for (let y = 56; y <= 67; y++) for (let x = 50; x <= 75; x++)

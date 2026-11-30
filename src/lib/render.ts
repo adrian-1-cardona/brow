@@ -35,18 +35,22 @@ export function browsObstructed(image: ImageData, brows: Brow[]): boolean {
     return luminance([image.data[i], image.data[i + 1], image.data[i + 2]]);
   };
   return brows.some((brow) => {
+    // Obstructions are physical camera features. A shorter fitted style or a
+    // calibration change must not move the probe grid onto normal brow hairs.
+    const frame = brow.observed || brow;
+    const fieldLength = frame.length * (brow.observed ? 1.15 : 1);
     const top = Math.max(
-      ...brow.sourcePolygon.map((p) => toBrowLocal(p, brow).y),
+      ...brow.sourcePolygon.map((p) => toBrowLocal(p, frame).y),
     );
-    const skin = sample(fromBrowLocal({ x: 0.4, y: top + 0.15 }, brow));
+    const skin = sample(fromBrowLocal({ x: 0.4, y: top + 0.15 }, frame));
     if (skin === null) return true;
     const head = brow.sourcePolygon[brow.sourcePolygon.length - 1];
     let dark = 0;
     for (const u of [-0.16, -0.1, -0.04])
       for (const v of [0, 0.05, 0.1, 0.15]) {
         const value = sample({
-          x: head.x + brow.length * (u * brow.axis.x - v * brow.normal.x),
-          y: head.y + brow.length * (u * brow.axis.y - v * brow.normal.y),
+          x: head.x + fieldLength * (u * frame.axis.x - v * frame.normal.x),
+          y: head.y + fieldLength * (u * frame.axis.y - v * frame.normal.y),
         });
         if (value !== null && value < skin * 0.6 && skin - value > 25) dark++;
       }

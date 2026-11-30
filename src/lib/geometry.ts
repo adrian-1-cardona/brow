@@ -6,7 +6,7 @@ import {
   type Calibration,
   type Point,
 } from "./types";
-import { BROW_PROFILES } from "./brow-profiles";
+import { BROW_PROFILES, fitStraightBrow } from "./brow-profiles";
 
 export const clamp = (n: number, min: number, max: number) =>
   Math.max(min, Math.min(max, n));
@@ -62,7 +62,7 @@ export function polygonDistance(p: Point, polygon: Point[]): number {
 export const isProtected = (p: Point, brows: Brow[], margin = 0) =>
   brows.some((b) => polygonDistance(p, b.polygon) <= margin);
 
-export function toBrowLocal(p: Point, brow: Brow): Point {
+export function toBrowLocal(p: Point, brow: Pick<Brow, "origin" | "axis" | "normal" | "length">): Point {
   const x = p.x - brow.origin.x,
     y = p.y - brow.origin.y;
   return {
@@ -70,7 +70,7 @@ export function toBrowLocal(p: Point, brow: Brow): Point {
     y: (x * brow.normal.x + y * brow.normal.y) / brow.length,
   };
 }
-export function fromBrowLocal(p: Point, brow: Brow): Point {
+export function fromBrowLocal(p: Point, brow: Pick<Brow, "origin" | "axis" | "normal" | "length">): Point {
   return {
     x: brow.origin.x + brow.length * (p.x * brow.axis.x + p.y * brow.normal.x),
     y: brow.origin.y + brow.length * (p.x * brow.axis.y + p.y * brow.normal.y),
@@ -86,7 +86,6 @@ function makeBrow(
   height: number,
 ): Brow | null {
   const indices = BROW_INDICES[side];
-  const profile = BROW_PROFILES[style][side];
   const pixel = (i: number) => ({
     x: landmarks[i].x * width,
     y: landmarks[i].y * height,
@@ -120,6 +119,17 @@ function makeBrow(
     observedNormal.x *= -1;
     observedNormal.y *= -1;
   }
+  let faceAxis: Point | undefined;
+  for (const [a, b] of [[234, 454], [33, 263]]) {
+    if (!landmarks[a] || !landmarks[b]) continue;
+    const first = pixel(a), second = pixel(b), span = distance(first, second);
+    if (!Number.isFinite(span) || span < width * 0.12) continue;
+    faceAxis = { x: (second.x - first.x) / span, y: (second.y - first.y) / span };
+    break;
+  }
+  const profile = style === "straight"
+    ? fitStraightBrow(upper, lower, { origin: inner, axis: observedAxis, normal: observedNormal, length: observedLength }, faceAxis)
+    : BROW_PROFILES[style][side];
   const angle = observedAngle + (adjustment.rotation * Math.PI) / 180;
   const axis = { x: Math.cos(angle), y: Math.sin(angle) };
   const normal = { x: -axis.y, y: axis.x };
@@ -132,6 +142,7 @@ function makeBrow(
   const screenRight = observedAxis.x < 0 ? -1 : 1;
   const brow: Brow = {
     side,
+    observed: { origin: inner, axis: observedAxis, normal: observedNormal, length: observedLength },
     origin: {
       x:
         inner.x +
@@ -197,7 +208,7 @@ function makeBrow(
             observedLength * (observedNormal.y * 0.09 + observedAxis.y * edge),
         };
       }),
-      ...lower
+      ...[...lower]
         .reverse()
         .map((p) => ({
           x: p.x - observedNormal.x * observedLength * 0.13,
