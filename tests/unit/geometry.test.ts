@@ -331,10 +331,21 @@ describe("face-relative eyebrow geometry", () => {
 });
 
 describe("personal straight brow fit", () => {
+  it("keeps the hunter contour attached when moving much closer to the camera", () => {
+    const face = faceFixture(), tracker = new BrowGuideTracker();
+    const first = tracker.update(makeBrows(face, "straight", defaultCalibration(), 800, 600), "hunter");
+    const move = (p: Point) => ({ x: 0.5 + (p.x - 0.5) * 1.65, y: 0.52 + (p.y - 0.5) * 1.65 });
+    const close = tracker.update(makeBrows(face.map(move), "straight", defaultCalibration(), 800, 600), "hunter");
+    first.forEach((brow, side) => brow.polygon.forEach((p, i) => {
+      const expected = move({ x: p.x / 800, y: p.y / 600 });
+      expect(close[side].polygon[i].x).toBeCloseTo(expected.x * 800, 7);
+      expect(close[side].polygon[i].y).toBeCloseTo(expected.y * 600, 7);
+    }));
+  });
   const edges = (brow: ReturnType<typeof makeBrows>[number], u: number) => rowSpans(brow.polygon.map(p => {
     const local = toBrowLocal(p, brow); return { x: local.y, y: local.x };
   }), u);
-  it.each([0, 0.2])("keeps both brow bodies level with the face at roll %s", roll => {
+  it.each([0, 0.2])("keeps the subtle hunter angle relative to the face at roll %s", roll => {
     const face = faceFixture().map(p => {
       const x = p.x * 800 - 400, y = p.y * 600 - 300;
       return { x: (400 + x * Math.cos(roll) - y * Math.sin(roll)) / 800,
@@ -343,7 +354,7 @@ describe("personal straight brow fit", () => {
     for (const brow of makeBrows(face, "straight", defaultCalibration(), 800, 600)) {
       const a = fromBrowLocal({ x: 0.25, y: edges(brow, 0.25)[0] }, brow);
       const b = fromBrowLocal({ x: 0.60, y: edges(brow, 0.60)[0] }, brow);
-      expect(Math.abs((b.x - a.x) * Math.sin(roll) - (b.y - a.y) * Math.cos(roll))).toBeLessThan(1);
+      expect(Math.abs((b.x - a.x) * Math.sin(roll) - (b.y - a.y) * Math.cos(roll))).toBeLessThan(3);
     }
   });
   it("keeps both edges of the main body straight while tapering the natural tail", () => {

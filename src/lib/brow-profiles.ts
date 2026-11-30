@@ -26,21 +26,24 @@ export function fitStraightBrow(upper: Point[], lower: Point[], basis: Pick<Brow
   const along = faceAxis ? faceAxis.x * basis.axis.x + faceAxis.y * basis.axis.y : 0;
   const across = faceAxis ? faceAxis.x * basis.normal.x + faceAxis.y * basis.normal.y : 0;
   // Straight follows face roll rather than the downward angle of each tail.
-  const slope = Math.abs(along) > 0.3 ? across / along
+  const levelSlope = Math.abs(along) > 0.3 ? across / along
     : variance > 1e-6 ? 0.25 * body.reduce((sum, p) => sum + (p.x - meanX) * (p.y - meanY), 0) / variance : 0;
+  // Hunter reference: a low, straight body with a subtle outward lift.
+  const slope = levelSlope + 0.025;
   const floor = Math.max(...body.map(p => p.bottom - 0.10 - slope * p.x));
   const ceiling = Math.min(...body.map(p => p.top + 0.07 - slope * p.x));
   const thicknesses = body.map(p => Math.abs(p.top - p.bottom)).sort((a, b) => a - b);
   const measured = (thicknesses[1] + thicknesses[2]) / 2;
-  const thickness = Math.max(0.06, Math.min(clamp(measured * 1.05 + 0.025, 0.07, 0.22), (ceiling - floor) * 0.92));
+  const thickness = Math.max(0.06, Math.min(clamp(measured * 1.15 + 0.03, 0.07, 0.24), (ceiling - floor) * 0.92));
   const intercept = ceiling - floor >= thickness
     ? clamp(meanY - slope * meanX, floor + thickness / 2, ceiling - thickness / 2)
     : (floor + ceiling) / 2;
-  const knots = [-0.025, 0.015, 0.13, 0.34, 0.55, 0.72, 0.90, 1.025];
+  const knots = [-0.025, 0.015, 0.13, 0.34, 0.55, 0.78, 0.90, 1.025];
   const widths = [0.16, 0.42, 0.50, 0.50, 0.50, 0.50, 0.24, 0.015];
   const edge = (sign: number): [number, number][] => knots.map((u, i) => {
-    const t = clamp((u - 0.72) / 0.305, 0, 1), tail = t * t * (3 - 2 * t);
-    const center = (slope * u + intercept) * (1 - tail) + stations[4].y * tail;
+    const t = clamp((u - 0.78) / 0.245, 0, 1), tail = t * t * (3 - 2 * t);
+    const tailHeight = Math.max(stations[4].y, slope * 1.025 + intercept - thickness * 0.35);
+    const center = (slope * u + intercept) * (1 - tail) + tailHeight * tail;
     return [(u + 0.03) / 1.06, (center - intercept + sign * thickness * widths[i]) / 1.06];
   });
   return { offset: [-0.03, intercept], length: 1.06, contour: [...edge(-1), ...edge(1).reverse()] };
