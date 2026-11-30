@@ -125,7 +125,7 @@ test("starts without a style, keeps advanced controls in settings, and fits the 
   await expect(
     page.getByRole("button", { name: "Enable camera" }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /Straight/ })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: /Hunter/ })).toHaveAttribute(
     "aria-pressed",
     "false",
   );
@@ -148,13 +148,13 @@ test("starts without a style, keeps advanced controls in settings, and fits the 
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
-  await page.getByRole("button", { name: /Straight/ }).click();
-  await expect(page.getByRole("button", { name: /Straight/ })).toHaveAttribute(
+  await page.getByRole("button", { name: /Hunter/ }).click();
+  await expect(page.getByRole("button", { name: /Hunter/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await page.getByRole("button", { name: /Soft Arch/ }).click();
-  await expect(page.getByRole("button", { name: /Straight/ })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: /Hunter/ })).toHaveAttribute(
     "aria-pressed",
     "false",
   );
@@ -222,9 +222,9 @@ test("runs the real vision worker, compares synchronized live frames, drags by p
     "Looking for your face…",
     { timeout: 45000 },
   );
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await page.getByRole("button", { name: /Soft Arch/ }).click();
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   expect(
     await page.evaluate(
       () =>
@@ -321,7 +321,7 @@ test("runs the real vision worker, compares synchronized live frames, drags by p
   expect(errors).toEqual([]);
 });
 
-for (const [style, label] of [["straight", "Straight"], ["soft-arch", "Soft Arch"]] as const) {
+for (const [style, label] of [["straight", "Hunter"], ["soft-arch", "Soft Arch"]] as const) {
 test(`automatically trims an additional camera frame in ${style} while preserving both protected brows and eye areas`, async ({ page }) => {
   test.skip(
     !process.env.BROW_TEST_PREVIEW,
@@ -443,7 +443,7 @@ test("automatically previews real eyebrow pixels, protects the outline, supports
         return n;
       });
   expect(await outlinePixels()).toBe(0);
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await expect.poll(outlinePixels).toBeGreaterThan(20);
   await page.screenshot({
     path: `/tmp/brow-studio-live-${test.info().project.name}.png`,
@@ -455,7 +455,7 @@ test("automatically previews real eyebrow pixels, protects the outline, supports
     path: `/tmp/brow-studio-soft-arch-${test.info().project.name}.png`,
     fullPage: true,
   });
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await page.getByRole("button", { name: "Open settings" }).click();
   await page.getByRole("switch", { name: /Detect nearby fingertips/ }).check();
   await expect
@@ -546,7 +546,7 @@ test("automatically previews real eyebrow pixels, protects the outline, supports
   await expect(
     page.getByText("Virtual preview · estimate", { exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await page.getByRole("button", { name: "Open settings" }).click();
   await page.getByRole("button", { name: "Mark areas on live mirror" }).click();
   const stage = page.getByTestId("camera-stage"),
@@ -630,7 +630,7 @@ test("shows an explicit pause for brows obscured by glasses", async ({
     "Face tracking active",
     { timeout: 45000 },
   );
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await page.getByRole("button", { name: "View proposed result" }).click();
   await expect(
     page.getByText("Preview paused · brows obscured", { exact: true }),
@@ -717,7 +717,7 @@ test("moves the repaired brow with the face between model updates and discards i
   await page.goto("/");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
-  await page.getByRole("button", { name: /Straight/ }).click();
+  await page.getByRole("button", { name: /Hunter/ }).click();
   await page.getByRole("button", { name: "View proposed result" }).click();
   await expect(page.getByText("Virtual preview · estimate", { exact: true })).toBeVisible();
   let release: (() => void) | undefined;

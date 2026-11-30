@@ -384,7 +384,7 @@ export default function BrowStudio() {
               >
                 <BrowGlyph />
                 <span>
-                  Straight <small>Recommended</small>
+                  Hunter <small>Recommended</small>
                 </span>
                 {style === "straight" && <Check size={15} />}
               </button>
