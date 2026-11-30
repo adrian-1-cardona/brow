@@ -17,7 +17,6 @@ import {
 } from "../../src/lib/geometry";
 import { defaultCalibration, type Point } from "../../src/lib/types";
 import { BrowGuideTracker } from "../../src/lib/brow-guide";
-import { rowSpans } from "../../src/lib/render";
 
 function faceFixture(): Point[] {
   const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }));
@@ -342,45 +341,18 @@ describe("personal straight brow fit", () => {
       expect(close[side].polygon[i].y).toBeCloseTo(expected.y * 600, 7);
     }));
   });
-  const edges = (brow: ReturnType<typeof makeBrows>[number], u: number) => rowSpans(brow.polygon.map(p => {
-    const local = toBrowLocal(p, brow); return { x: local.y, y: local.x };
-  }), u);
-  it.each([0, 0.2])("keeps the subtle hunter angle relative to the face at roll %s", roll => {
-    const face = faceFixture().map(p => {
-      const x = p.x * 800 - 400, y = p.y * 600 - 300;
-      return { x: (400 + x * Math.cos(roll) - y * Math.sin(roll)) / 800,
-        y: (300 + x * Math.sin(roll) + y * Math.cos(roll)) / 600 };
-    });
-    for (const brow of makeBrows(face, "straight", defaultCalibration(), 800, 600)) {
-      const a = fromBrowLocal({ x: 0.25, y: edges(brow, 0.25)[0] }, brow);
-      const b = fromBrowLocal({ x: 0.60, y: edges(brow, 0.60)[0] }, brow);
-      expect(Math.abs((b.x - a.x) * Math.sin(roll) - (b.y - a.y) * Math.cos(roll))).toBeLessThan(3);
-    }
-  });
-  it("keeps both edges of the main body straight while tapering the natural tail", () => {
-    for (const brow of makeBrows(faceFixture(), "straight", defaultCalibration(), 800, 600)) {
-      const us = [0.22, 0.30, 0.40, 0.50, 0.60];
-      for (const side of [0, 1]) {
-        const first = edges(brow, us[0])[side], last = edges(brow, us[us.length - 1])[side];
-        for (const u of us) {
-          const line = first + (last - first) * (u - us[0]) / (us[us.length - 1] - us[0]);
-          expect(Math.abs(edges(brow, u)[side] - line) * brow.length).toBeLessThan(0.75);
-        }
-      }
-      const body = edges(brow, 0.5), tail = edges(brow, 0.93);
-      expect(tail[1] - tail[0]).toBeLessThan((body[1] - body[0]) * 0.5);
-    }
-  });
-  it("fits natural thickness independently for each brow", () => {
-    const face = faceFixture(), before = makeBrows(face, "straight", defaultCalibration(), 800, 600);
+  it("retains the reference proportions when detected brow fullness changes", () => {
+    const face = faceFixture();
+    const before = makeBrows(face, "straight", defaultCalibration(), 800, 600);
     BROW_INDICES.left.upper.forEach((id, i) => {
       face[id].y -= 0.012;
       face[BROW_INDICES.left.lower[i]].y += 0.012;
     });
     const after = makeBrows(face, "straight", defaultCalibration(), 800, 600);
-    const thickness = (b: typeof before[number]) => { const e = edges(b, 0.5); return (e[1] - e[0]) * b.length; };
-    expect(thickness(after[0])).toBeGreaterThan(thickness(before[0]) + 4);
-    expect(after[1]).toEqual(before[1]);
+    before.forEach((brow, side) => brow.polygon.forEach((p, i) => {
+      const a = toBrowLocal(p, brow), b = toBrowLocal(after[side].polygon[i], after[side]);
+      expect(a.x).toBeCloseTo(b.x, 8); expect(a.y).toBeCloseTo(b.y, 8);
+    }));
   });
 });
 

@@ -6,7 +6,7 @@ import {
   type Calibration,
   type Point,
 } from "./types";
-import { BROW_PROFILES, fitStraightBrow } from "./brow-profiles";
+import { BROW_PROFILES } from "./brow-profiles";
 
 export const clamp = (n: number, min: number, max: number) =>
   Math.max(min, Math.min(max, n));
@@ -119,17 +119,7 @@ function makeBrow(
     observedNormal.x *= -1;
     observedNormal.y *= -1;
   }
-  let faceAxis: Point | undefined;
-  for (const [a, b] of [[234, 454], [33, 263]]) {
-    if (!landmarks[a] || !landmarks[b]) continue;
-    const first = pixel(a), second = pixel(b), span = distance(first, second);
-    if (!Number.isFinite(span) || span < width * 0.12) continue;
-    faceAxis = { x: (second.x - first.x) / span, y: (second.y - first.y) / span };
-    break;
-  }
-  const profile = style === "straight"
-    ? fitStraightBrow(upper, lower, { origin: inner, axis: observedAxis, normal: observedNormal, length: observedLength }, faceAxis)
-    : BROW_PROFILES[style][side];
+  const profile = BROW_PROFILES[style][side];
   const angle = observedAngle + (adjustment.rotation * Math.PI) / 180;
   const axis = { x: Math.cos(angle), y: Math.sin(angle) };
   const normal = { x: -axis.y, y: axis.x };
