@@ -24,6 +24,8 @@ async function streamFixture(page: Page, face?: string) {
         fixtureWorkerCount: number;
         fixtureShift: number;
         fixtureBrightness: number;
+        fixtureZoom: number;
+        fixtureTurn: number;
       };
       state.fixtureTracks = [];
       state.fixtureWorkerErrors = [];
@@ -33,14 +35,18 @@ async function streamFixture(page: Page, face?: string) {
       state.fixtureWorkerCount = 0;
       state.fixtureShift = 0;
       state.fixtureBrightness = 1;
+      state.fixtureZoom = 1;
+      state.fixtureTurn = 0;
       const NativeWorker = window.Worker;
       window.Worker = class extends NativeWorker {
         constructor(url: string | URL, options?: WorkerOptions) {
           super(url, options);
           state.fixtureWorkerCount++;
           this.addEventListener("message", (event) => {
-            if (event.data.type === "result")
+            if (event.data.type === "result") {
+              if (event.data.face.length && state.fixtureTurn) event.data.face[1].x += state.fixtureTurn;
               state.fixtureFace = event.data.face;
+            }
             if (event.data.type === "error")
               state.fixtureWorkerErrors.push(event.data.message);
             if (event.data.type === "hands" && event.data.status === "ready")
@@ -65,7 +71,7 @@ async function streamFixture(page: Page, face?: string) {
             if (face) {
               ctx.fillStyle = "#baad8b";
               ctx.fillRect(0, 0, canvas.width, canvas.height);
-              const scale = Math.min(
+              const scale = state.fixtureZoom * Math.min(
                 canvas.width / image.width,
                 canvas.height / image.height,
               );
@@ -833,4 +839,52 @@ test("matches changing camera exposure before the next repair returns", async ({
   expect(blocked).toBe(1);
   await page.getByRole("button", { name: "Stop camera" }).click();
   release!();
+});
+
+
+test("keeps the Hunter guide during gradual real-model close-up zoom", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for close-up tracking.");
+  await streamFixture(page, "data:image/png;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Hunter/ }).click();
+  const span = () => page.evaluate(() => {
+    const f = (window as unknown as { fixtureFace: Point[] }).fixtureFace;
+    return f?.length ? Math.abs(f[263].x - f[33].x) : 0;
+  });
+  const initial = await span();
+  for (const zoom of [1.1, 1.25, 1.4, 1.5, 1.65, 1.8]) {
+    await page.evaluate(z => {
+      const state = window as unknown as { fixtureZoom: number; fixtureShift: number };
+      state.fixtureZoom = z; state.fixtureShift = Math.max(0, z - 1.4) * 160;
+    }, zoom);
+    await expect.poll(span, { timeout: 5000 }).toBeGreaterThan(initial * zoom * 0.92);
+    await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
+    await expect.poll(() => page.getByTestId("original-canvas").evaluate((canvas: HTMLCanvasElement) => {
+      const other = document.querySelector<HTMLCanvasElement>('[data-testid="proposed-canvas"]')!;
+      const a = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      const b = other.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let count = 0;
+      for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1]) count++;
+      return count;
+    }), { timeout: 5000 }).toBeGreaterThan(20);
+  }
+  await page.getByRole("button", { name: "Stop camera" }).click();
+});
+
+
+test("keeps guides visible when the preview's forward-facing gate rejects the pose", async ({ page }) => {
+  test.skip(!process.env.BROW_TEST_FACE, "Supply BROW_TEST_FACE for guide pose gating.");
+  await streamFixture(page, "data:image/png;base64," + (await readFile(process.env.BROW_TEST_FACE!)).toString("base64"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible({ timeout: 45000 });
+  await page.getByRole("button", { name: /Hunter/ }).click();
+  await page.evaluate(() => { (window as unknown as { fixtureTurn: number }).fixtureTurn = 0.35; });
+  await page.getByRole("button", { name: "View proposed result" }).click();
+  await expect(page.getByText("Guide active · face forward for finished preview", { exact: true })).toBeVisible();
+  await expect(page.getByText("Face tracking active", { exact: true })).toBeVisible();
+  await expect(page.locator(".tracking-hint")).not.toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).click();
 });

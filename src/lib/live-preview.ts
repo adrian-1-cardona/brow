@@ -2,7 +2,7 @@ import { clamp, fromBrowLocal, pointInPolygon, toBrowLocal } from "./geometry";
 import { browsObstructed, inSpans, rowSpans } from "./render";
 import type { Brow, BrowSide, Point } from "./types";
 
-export type PreviewStatus = "waiting" | "preparing" | "unavailable" | "obstructed" | "changed";
+export type PreviewStatus = "waiting" | "preparing" | "unavailable" | "obstructed" | "changed" | "angle";
 
 // The repair needs context beyond the landmark band, including outer tails.
 function browBand(brow: Brow, above: number, head: number, tail: number): Point[] {

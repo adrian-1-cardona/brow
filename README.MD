@@ -138,3 +138,6 @@ Desktop, iPhone-sized and iPad-sized browser automation do not replace physical 
 MediaPipe Tasks Vision 0.10.32 is pinned in `vendor/tasks-vision`. It was retrieved from the package CDN because registry metadata was unavailable in the build environment. Files were checked against the CDN’s SHA-256 manifest; the runtime is bundled locally. See `vendor/tasks-vision/LICENSE`, its upstream README and `THIRD_PARTY_NOTICES.md`. The models are Google’s pinned float16 v1 bundles. `public/vision/models.json` records their official source URLs and SHA-256 hashes.
 
 References: [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker), [MediaPipe Hand Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker), [Next.js installation](https://nextjs.org/docs/app/getting-started/installation).
+
+
+Red guides can remain active at oblique angles while the brow landmarks are fresh and visible. The finished repair separately requires a forward-facing pose; turning the face pauses only the repair, with a compact status message. Cropped-out brows are rejected individually. Large or temporarily undetected faces get a padded detector-input retry, with landmarks transformed back into the unchanged camera frame; this improves close-up recovery but cannot recover a brow the detector cannot see.

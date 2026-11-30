@@ -313,7 +313,7 @@ export function useBrowCamera(options: CameraOptions) {
         // Cheeks/nose keep the red guide when an eye is shut or a finger
         // pulls the brow down during close-up plucking.
         const frontFacing = fresh && isFrontFacing(face);
-        const safe = fresh && light >= 42 && frontFacing;
+        const safe = fresh && light >= 42;
         if (safe) {
           context.drawImage(trackedFrame, 0, 0);
           pixels = null;
@@ -339,8 +339,8 @@ export function useBrowCamera(options: CameraOptions) {
         originalCtx.drawImage(frame, 0, 0);
         proposedCtx.drawImage(frame, 0, 0);
         let changed = 0;
-        let livePreviewStatus: PreviewStatus = "waiting";
-        if (safe && settings.preview && brows.length === 2) {
+        let livePreviewStatus: PreviewStatus = frontFacing ? "waiting" : "angle";
+        if (safe && frontFacing && settings.preview && brows.length > 0) {
           const image = context.getImageData(0, 0, frame.width, frame.height);
           const preview = livePreview.render(image, brows, now, guideKey);
           changed = preview.changed;
@@ -381,7 +381,7 @@ export function useBrowCamera(options: CameraOptions) {
               handNearBrows(hands, brows, frame.width, frame.height)));
         if (now - lastUi > 220) {
           setPreviewStatus(
-            !safe || brows.length !== 2
+            !safe || brows.length === 0
               ? "waiting"
               : changed > 0 ? "changed" : livePreviewStatus,
           );
@@ -391,9 +391,7 @@ export function useBrowCamera(options: CameraOptions) {
               ? "starting"
               : light < 42
                 ? "dim"
-                : fresh && !frontFacing
-                  ? "pose"
-                  : safe
+                : safe
                     ? "tracking"
                     : "searching",
           );

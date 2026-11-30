@@ -11,6 +11,8 @@ let hands: HandLandmarker | null = null;
 let files: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 let handFailed = false;
 let lastHands = 0;
+let closeUp = false;
+let padded: OffscreenCanvas | null = null;
 const send = (message: TrackingMessage) => ctx.postMessage(message);
 ctx.onmessage = async (event: MessageEvent) => {
   const data = event.data;
@@ -36,7 +38,25 @@ ctx.onmessage = async (event: MessageEvent) => {
       const start = performance.now();
       const bitmap: ImageBitmap = data.bitmap;
       try {
-        const result = face.detectForVideo(bitmap, data.timestamp);
+        const detectPadded = (timestamp: number) => {
+          padded ??= new OffscreenCanvas(bitmap.width, bitmap.height);
+          if (padded.width !== bitmap.width || padded.height !== bitmap.height) {
+            padded.width = bitmap.width; padded.height = bitmap.height;
+          }
+          const drawing = padded.getContext("2d")!;
+          // Reduce an oversized face within the detector input without
+          // inventing landmarks or changing the displayed camera frame.
+          drawing.fillStyle = "#808080";
+          drawing.fillRect(0, 0, padded.width, padded.height);
+          drawing.drawImage(bitmap, padded.width * 0.2, padded.height * 0.2, padded.width * 0.6, padded.height * 0.6);
+          const result = face!.detectForVideo(padded, timestamp);
+          return (result.faceLandmarks[0] ?? []).map(p => ({ ...p, x: (p.x - 0.2) / 0.6, y: (p.y - 0.2) / 0.6, z: p.z / 0.6 }));
+        };
+        let landmarks = closeUp ? detectPadded(data.timestamp) : face.detectForVideo(bitmap, data.timestamp).faceLandmarks[0] ?? [];
+        if (!landmarks.length) landmarks = closeUp
+          ? face.detectForVideo(bitmap, data.timestamp + 0.01).faceLandmarks[0] ?? []
+          : detectPadded(data.timestamp + 0.01);
+        closeUp = landmarks.length > 454 && Math.abs(landmarks[454].x - landmarks[234].x) > 0.85;
         let handPoints: Point[][] = [];
         if (data.hands && !handFailed && !hands) {
           try {
@@ -62,7 +82,7 @@ ctx.onmessage = async (event: MessageEvent) => {
         }
         send({
           type: "result",
-          face: result.faceLandmarks[0] ?? [],
+          face: landmarks,
           hands: handPoints,
           timestamp: data.timestamp,
           elapsed: performance.now() - start,

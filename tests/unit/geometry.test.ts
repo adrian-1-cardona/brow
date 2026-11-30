@@ -37,6 +37,12 @@ function faceFixture(): Point[] {
   return face;
 }
 describe("face-relative eyebrow geometry", () => {
+  it("keeps a visible brow when the other brow is cropped out at close range", () => {
+    const face = faceFixture();
+    for (const id of [...BROW_INDICES.right.upper, ...BROW_INDICES.right.lower]) face[id].x -= 0.5;
+    const brows = makeBrows(face, "straight", defaultCalibration(), 800, 600);
+    expect(brows.map(b => b.side)).toEqual(["left"]);
+  });
   it("protects the actual eyelids without classifying the lower brow fringe as an eye", () => {
     const face = faceFixture();
     for (const side of ["left", "right"] as const) {

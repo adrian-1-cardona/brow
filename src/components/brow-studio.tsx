@@ -52,6 +52,7 @@ const statusCopy = {
   error: "Camera needs attention",
 };
 const previewCopy = {
+  angle: "Guide active · face forward for finished preview",
   waiting: "Preview paused",
   preparing: "Preparing live preview…",
   unavailable: "Preview unavailable · restart with python run.py",

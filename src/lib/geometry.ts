@@ -99,6 +99,8 @@ function makeBrow(
     )
   )
     return null;
+  // Reject a cropped-out brow individually, without hiding the visible one.
+  if ([...indices.upper, ...indices.lower].some(i => landmarks[i].x < 0 || landmarks[i].x > 1 || landmarks[i].y < 0 || landmarks[i].y > 1)) return null;
   const upper = indices.upper.map(pixel),
     lower = indices.lower.map(pixel);
   const midpoint = (a: Point, b: Point) => ({
